@@ -1,0 +1,34 @@
+# Python virtual environment
+venv/
+.venv/
+env/
+
+# Python bytecode
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Distribution / packaging
+dist/
+build/
+*.egg-info/
+
+# IDE
+.vscode/
+.idea/
+
+# CodeArts agent internal state
+.codeartsdoer/
+
+# Dataset images (keep structure, ignore raw images)
+dataset/raw/*
+dataset/results/*
+!dataset/raw/.gitkeep
+!dataset/results/.gitkeep
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
