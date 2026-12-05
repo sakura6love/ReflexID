@@ -1,122 +1,88 @@
-from paddleocr import PaddleOCR
 import csv
 import os
+from paddleocr import PaddleOCR
 
-# 初始化 OCR（只需要初始化一次）
-# use_angle_cls=True 表示支持文字方向检测
-# lang='en' 表示使用英文模型，如果SN包含中文可以改成 'ch'
 ocr = PaddleOCR(use_angle_cls=True, lang='en')
 
-
-def recognize_sn(image_path):
+def test_baseline_ocr(annotations_csv, raw_dir, output_csv):
     """
-    识别图片中的 SN 字符串
-    
-    返回:
-        recognized_text: 识别到的完整文本
-        avg_confidence: 平均置信度
-        all_texts: 所有识别到的文本块列表
+    测试 PaddleOCR 基线识别率
     """
-    result = ocr.ocr(image_path, cls=True)
-    
-    texts = []
-    confidences = []
-    
-    # 遍历识别结果
-    if result and result[0]:
-        for line in result[0]:
-            text = line[1][0]  # 识别到的文字
-            confidence = line[1][1]  # 置信度
-            texts.append(text)
-            confidences.append(confidence)
-    
-    # 拼接所有文本，去掉空格
-    full_text = "".join(texts).replace(" ", "")
-    avg_conf = sum(confidences) / len(confidences) if confidences else 0.0
-    
-    return full_text, avg_conf, texts
-
-
-def batch_ocr(image_dir, label_csv_path, output_csv_path):
-    """
-    批量识别图片，并与真实SN对比
-    
-    参数:
-        image_dir: 图片文件夹
-        label_csv_path: 标签文件（包含真实SN）
-        output_csv_path: 输出结果文件
-    """
-    # 读取标签
-    labels = {}
-    with open(label_csv_path, 'r', encoding='utf-8') as f:
+    # 读取标注
+    with open(annotations_csv, 'r', encoding='utf-8') as f:
         reader = csv.DictReader(f)
-        for row in reader:
-            labels[row['filename']] = row['true_sn'].strip()
+        annotations = list(reader)
     
     results = []
-    correct_count = 0
-    total = 0
+    stats = {
+        'engraved_only': {'total': 0, 'success': 0},
+        'printed_only': {'total': 0, 'success': 0},
+        'dual_code': {'total': 0, 'success': 0}
+    }
     
-    print("开始OCR识别...\n")
-    
-    for filename, true_sn in labels.items():
-        img_path = os.path.join(image_dir, filename)
-        
+    for ann in annotations:
+        img_path = os.path.join(raw_dir, ann['filename'])
         if not os.path.exists(img_path):
-            print(f"✗ 文件不存在: {filename}")
             continue
         
+        true_sn = ann['true_sn'].upper().replace('-', '').replace(' ', '')
+        photo_type = ann['photo_type']
+        
+        # OCR 识别
         try:
-            recognized, avg_conf, texts = recognize_sn(img_path)
+            result = ocr.ocr(img_path, cls=True)
+            texts = []
+            if result and result[0]:
+                for line in result[0]:
+                    texts.append(line[1][0])
             
-            # 简单比较：忽略大小写和常见分隔符
-            recognized_clean = recognized.upper().replace("-", "").replace(":", "").replace(" ", "")
-            true_clean = true_sn.upper().replace("-", "").replace(":", "").replace(" ", "")
+            recognized = "".join(texts).upper().replace('-', '').replace(' ', '')
             
-            is_correct = recognized_clean == true_clean
+            # 判断是否包含真实 SN（部分匹配也算）
+            is_success = true_sn in recognized or recognized in true_sn
             
-            if is_correct:
-                correct_count += 1
-                status = "✓"
-            else:
-                status = "✗"
-            
-            total += 1
-            
-            results.append({
-                "filename": filename,
-                "true_sn": true_sn,
-                "recognized_sn": recognized,
-                "avg_confidence": round(avg_conf, 4),
-                "is_correct": is_correct
-            })
-            
-            print(f"{status} {filename}: {true_sn} -> {recognized} (置信度: {avg_conf:.2f})")
+            # 完全匹配
+            is_exact = recognized == true_sn
             
         except Exception as e:
-            print(f"✗ 识别失败: {filename}, 错误: {e}")
+            recognized = ""
+            is_success = False
+            is_exact = False
+        
+        # 统计
+        stats[photo_type]['total'] += 1
+        if is_success:
+            stats[photo_type]['success'] += 1
+        
+        results.append({
+            'filename': ann['filename'],
+            'photo_type': photo_type,
+            'condition': ann['condition'],
+            'true_sn': ann['true_sn'],
+            'recognized': recognized,
+            'is_success': is_success,
+            'is_exact': is_exact
+        })
     
     # 保存结果
-    with open(output_csv_path, 'w', newline='', encoding='utf-8') as f:
-        writer = csv.DictWriter(f, fieldnames=["filename", "true_sn", "recognized_sn", 
-                                                "avg_confidence", "is_correct"])
+    with open(output_csv, 'w', newline='', encoding='utf-8') as f:
+        writer = csv.DictWriter(f, fieldnames=results[0].keys())
         writer.writeheader()
         writer.writerows(results)
     
     # 输出统计
-    accuracy = correct_count / total if total > 0 else 0.0
-    print(f"\n{'='*50}")
-    print(f"总测试数: {total}")
-    print(f"完全正确: {correct_count}")
-    print(f"完整匹配率: {accuracy:.2%}")
-    print(f"结果已保存到: {output_csv_path}")
+    print("\n" + "="*60)
+    print("PaddleOCR 基线识别率")
+    print("="*60)
+    for photo_type, stat in stats.items():
+        rate = stat['success'] / stat['total'] if stat['total'] > 0 else 0
+        print(f"{photo_type:20s}: {stat['success']:3d}/{stat['total']:3d} = {rate:.1%}")
     
-    return results, accuracy
-
+    return results, stats
 
 if __name__ == "__main__":
-    batch_ocr(
+    test_baseline_ocr(
+        "../dataset/annotations.csv",
         "../dataset/raw",
-        "../dataset/labels.csv",
-        "../dataset/results/ocr_baseline.csv"
+        "../dataset/results/baseline_ocr.csv"
     )
