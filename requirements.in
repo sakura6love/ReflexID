@@ -1,0 +1,9 @@
+paddlepaddle==3.3.1
+paddleocr==3.8.0
+fastapi==0.166.0
+uvicorn==0.56.0
+python-multipart==0.0.34
+numpy
+Pillow
+pytest
+httpx

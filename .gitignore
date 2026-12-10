@@ -20,9 +20,7 @@ build/
 # CodeArts agent internal state
 .codeartsdoer/
 
-# Dataset images (keep structure, ignore raw images)
-dataset/raw/*
-dataset/results/*
+# Dataset images (track real images uploaded by collaborators)
 !dataset/raw/.gitkeep
 !dataset/results/.gitkeep
 
@@ -32,3 +30,17 @@ Thumbs.db
 
 # Logs
 *.log
+
+# OCR model cache (PaddleOCR/PaddleX downloaded models)
+.models/
+~/.paddlex/
+paddlex_cache/
+*.pdmodel
+*.pdparams
+
+# Temporary upload directory for backend
+tmp_uploads/
+temp/
+
+# Dependency plan report
+dependency-plan.json

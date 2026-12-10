@@ -1,115 +1,138 @@
+"""双码融合（实验性，暂不接入默认识别流程）。
+
+现有固定坐标贴图方法不能称为已配准融合。
+默认展示原图及各帧裁剪图；合成预览明确标记"处理预览"，保存来源映射，
+不替代原始证据。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Sequence
+
 import cv2
 import numpy as np
-from paddleocr import PaddleOCR
 
-ocr = PaddleOCR(use_angle_cls=True, lang='en')
-
-def detect_code_regions(image_path):
-    """
-    检测图像中的 SN 码区域位置
-    
-    返回: [(x1, y1, x2, y2, type), ...] 
-         type 可以是 'engraved' 或 'printed'
-    """
-    img = cv2.imread(image_path)
-    result = ocr.ocr(image_path, cls=True)
-    
-    regions = []
-    if result and result[0]:
-        for line in result[0]:
-            # 获取文字框坐标
-            box = line[0]
-            x_coords = [point[0] for point in box]
-            y_coords = [point[1] for point in box]
-            
-            x1, y1 = int(min(x_coords)), int(min(y_coords))
-            x2, y2 = int(max(x_coords)), int(max(y_coords))
-            
-            # 扩展区域（留一些边距）
-            margin = 10
-            x1 = max(0, x1 - margin)
-            y1 = max(0, y1 - margin)
-            x2 = min(img.shape[1], x2 + margin)
-            y2 = min(img.shape[0], y2 + margin)
-            
-            # 简单判断是电镀还是印刷（基于区域亮度和对比度）
-            region = img[y1:y2, x1:x2]
-            gray_region = cv2.cvtColor(region, cv2.COLOR_BGR2GRAY)
-            contrast = gray_region.std()
-            
-            # 对比度低 → 可能是电镀码
-            code_type = 'engraved' if contrast < 30 else 'printed'
-            
-            regions.append((x1, y1, x2, y2, code_type))
-    
-    return regions
+from .quality import imread_unicode
 
 
-def fuse_dual_code(image_paths, output_path):
-    """
-    融合多帧照片，生成双码都清晰的合成照片
-    
+def crop_regions(
+    image_path: str | os.PathLike,
+    regions: dict[str, tuple[int, int, int, int]],
+    output_dir: str | os.PathLike | None = None,
+) -> dict:
+    """从图片裁剪指定区域，默认展示原图及各帧裁剪图。
+
     参数:
-        image_paths: 连拍的多张照片路径列表
-        output_path: 输出合成照片路径
+        image_path: 输入图片。
+        regions: {region_name: (x, y, w, h)}。
+        output_dir: 输出目录，None 时不保存。
+
+    返回:
+        {region_name: ndarray} 和来源映射。
     """
-    # 读取所有图片
-    images = [cv2.imread(path) for path in image_paths]
-    
-    # 检测第一张图片的码区域（假设所有图片的码位置相同）
-    regions = detect_code_regions(image_paths[0])
-    
-    if not regions:
-        print("未检测到 SN 码区域")
-        return None
-    
-    # 以第一张图片为基础
-    result_img = images[0].copy()
-    
-    # 对每个区域，从所有图片中选择质量最好的
-    for (x1, y1, x2, y2, code_type) in regions:
-        best_score = -1
-        best_region = None
-        
-        for img in images:
-            region = img[y1:y2, x1:x2]
-            gray_region = cv2.cvtColor(region, cv2.COLOR_BGR2GRAY)
-            
-            # 计算该区域的质量分数
-            # 对于电镀码：梯度方差越大越好
-            # 对于印刷码：清晰度越高越好
-            if code_type == 'engraved':
-                grad_x = cv2.Sobel(gray_region, cv2.CV_64F, 1, 0)
-                grad_y = cv2.Sobel(gray_region, cv2.CV_64F, 0, 1)
-                score = np.sqrt(grad_x**2 + grad_y**2).var()
-            else:
-                score = cv2.Laplacian(gray_region, cv2.CV_64F).var()
-            
-            if score > best_score:
-                best_score = score
-                best_region = region
-        
-        # 替换该区域
-        if best_region is not None:
-            result_img[y1:y2, x1:x2] = best_region
-    
-    cv2.imwrite(output_path, result_img)
-    return result_img
+    img = imread_unicode(image_path)
+    if img is None:
+        raise ValueError(f"无法读取图片: {image_path}")
+
+    result: dict[str, np.ndarray] = {}
+    source_map: dict[str, dict] = {
+        "original": {"path": str(image_path), "type": "original"}
+    }
+
+    for name, (x, y, w, h) in regions.items():
+        if w <= 0 or h <= 0:
+            continue
+        img_h, img_w = img.shape[:2]
+        if x < 0 or y < 0 or x + w > img_w or y + h > img_h:
+            continue
+        crop = img[y : y + h, x : x + w].copy()
+        result[name] = crop
+        source_map[name] = {
+            "path": str(image_path),
+            "type": "crop",
+            "region": [int(x), int(y), int(w), int(h)],
+        }
+
+    if output_dir is not None:
+        out = Path(output_dir)
+        out.mkdir(parents=True, exist_ok=True)
+        p = Path(image_path)
+        for name, crop in result.items():
+            out_name = f"{p.stem}_{name}{p.suffix or '.png'}"
+            ok, buf = cv2.imencode(p.suffix or ".png", crop)
+            if ok:
+                buf.tofile(str(out / out_name))
+        # 保存来源映射
+        with open(out / "source_map.json", "w", encoding="utf-8") as f:
+            json.dump(source_map, f, ensure_ascii=False, indent=2)
+
+    return {"crops": result, "source_map": source_map}
 
 
-if __name__ == "__main__":
-    # 测试：融合连拍序列
-    burst_images = [
-        "../dataset/raw/device1_burst_01.jpg",
-        "../dataset/raw/device1_burst_02.jpg",
-        "../dataset/raw/device1_burst_03.jpg",
-        "../dataset/raw/device1_burst_04.jpg",
-        "../dataset/raw/device1_burst_05.jpg",
-    ]
-    
-    fuse_dual_code(
-        burst_images,
-        "../dataset/fused/device1_fused.jpg"
-    )
-    
-    print("合成完成，请查看 device1_fused.jpg")
+def create_preview_mosaic(
+    image_paths: Sequence[str | os.PathLike],
+    regions: dict[str, tuple[int, int, int, int]],
+    output_path: str | os.PathLike,
+) -> dict:
+    """生成处理预览拼图（实验性，不替代原始证据）。
+
+    明确标记为"处理预览"。固定坐标贴图，不称为已配准融合。
+    保存来源映射。
+    """
+    images = []
+    source_map: list[dict] = []
+    for path in image_paths:
+        img = imread_unicode(path)
+        if img is not None:
+            images.append(img)
+            source_map.append({"path": str(path), "type": "original"})
+
+    if not images:
+        raise ValueError("无可用图片")
+
+    # 简单横向拼接作为预览
+    max_h = max(img.shape[0] for img in images)
+    resized = []
+    for img in images:
+        h, w = img.shape[:2]
+        if h < max_h:
+            pad = np.zeros(
+                (max_h - h, w, 3), dtype=np.uint8
+            )
+            img = np.vstack([img, pad])
+        resized.append(img)
+    mosaic = np.hstack(resized)
+
+    out = Path(output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    ok, buf = cv2.imencode(out.suffix or ".png", mosaic)
+    if ok:
+        buf.tofile(str(out))
+
+    # 保存来源映射
+    map_path = out.with_name(out.stem + "_source_map.json")
+    with open(map_path, "w", encoding="utf-8") as f:
+        json.dump(
+            {
+                "type": "processing_preview",
+                "warning": "处理预览，不替代原始证据",
+                "sources": source_map,
+            },
+            f,
+            ensure_ascii=False,
+            indent=2,
+        )
+
+    return {
+        "preview_path": str(out),
+        "source_map_path": str(map_path),
+        "frame_count": len(images),
+        "experimental": True,
+    }
+
+
+# 旧版 fuse_dual_code 已移除：固定坐标贴图不能称为已配准融合。
+# 如需配准融合，需实现真正的图像配准算法（特征点匹配 + 仿射变换）。
