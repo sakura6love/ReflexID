@@ -1,0 +1,46 @@
+filename,device_id,true_sn,photo_type,condition,has_engraved_sn,has_printed_sn,distance_cm,angle_deg,exposure_mode,note,is_matched
+device1_engraved_01.jpg,device1,PF5VLFT4,engraved_only,normal,yes,no,15,0,auto,15cm normal light,yes
+device1_engraved_02.jpg,device1,PF5VLFT4,engraved_only,normal,yes,no,15,0,auto,15cm normal light,yes
+device1_engraved_03.jpg,device1,PF5VLFT4,engraved_only,normal,yes,no,15,0,auto,15cm normal light,yes
+device1_engraved_04.jpg,device1,PF5VLFT4,engraved_only,normal,yes,no,15,0,auto,15cm normal light,yes
+device1_engraved_05.jpg,device1,PF5VLFT4,engraved_only,normal,yes,no,15,0,auto,15cm normal light,yes
+device1_engraved_06.jpg,device1,PF5VLFT4,engraved_only,strong_light,yes,no,15,0,auto,15cm strong side light,yes
+device1_engraved_07.jpg,device1,PF5VLFT4,engraved_only,strong_light,yes,no,15,0,auto,15cm strong side light,yes
+device1_engraved_08.jpg,device1,PF5VLFT4,engraved_only,strong_light,yes,no,15,0,auto,15cm strong side light,yes
+device1_engraved_09.jpg,device1,PF5VLFT4,engraved_only,strong_light,yes,no,15,0,auto,15cm strong side light,yes
+device1_engraved_10.jpg,device1,PF5VLFT4,engraved_only,strong_light,yes,no,15,0,auto,15cm strong side light,yes
+device1_engraved_11.jpg,device1,PF5VLFT4,engraved_only,normal,yes,no,30,0,auto,30cm normal light,yes
+device1_engraved_12.jpg,device1,PF5VLFT4,engraved_only,normal,yes,no,30,0,auto,30cm normal light,yes
+device1_engraved_13.jpg,device1,PF5VLFT4,engraved_only,normal,yes,no,30,0,auto,30cm normal light,yes
+device1_engraved_14.jpg,device1,PF5VLFT4,engraved_only,normal,yes,no,30,0,auto,30cm normal light,yes
+device1_engraved_15.jpg,device1,PF5VLFT4,engraved_only,normal,yes,no,30,0,auto,30cm normal light,yes
+device1_engraved_16.jpg,device1,PF5VLFT4,engraved_only,normal,yes,no,15,0,auto,15cm angle 0deg,yes
+device1_engraved_17.jpg,device1,PF5VLFT4,engraved_only,normal,yes,no,15,0,auto,15cm angle 0deg,yes
+device1_engraved_18.jpg,device1,PF5VLFT4,engraved_only,normal,yes,no,15,15,auto,15cm angle 15deg,yes
+device1_engraved_19.jpg,device1,PF5VLFT4,engraved_only,normal,yes,no,15,15,auto,15cm angle 15deg,yes
+device1_engraved_20.jpg,device1,PF5VLFT4,engraved_only,normal,yes,no,15,30,auto,15cm angle 30deg,yes
+device1_engraved_21.jpg,device1,PF5VLFT4,engraved_only,normal,yes,no,15,30,auto,15cm angle 30deg,yes
+device1_engraved_22.jpg,device1,PF5VLFT4,engraved_only,normal,yes,no,15,45,auto,15cm angle 45deg,yes
+device1_engraved_23.jpg,device1,PF5VLFT4,engraved_only,normal,yes,no,15,45,auto,15cm angle 45deg,yes
+device1_printed_01.jpg,device1,PF5VLFT4,printed_only,normal,no,yes,20,0,auto,box label normal exposure,yes
+device1_printed_02.jpg,device1,PF5VLFT4,printed_only,normal,no,yes,20,0,auto,box label normal exposure,yes
+device1_printed_03.jpg,device1,PF5VLFT4,printed_only,normal,no,yes,20,0,auto,box label normal exposure,yes
+device1_printed_04.jpg,device1,PF5VLFT4,printed_only,overexposed,no,yes,20,0,over,box label overexposed,yes
+device1_printed_05.jpg,device1,PF5VLFT4,printed_only,overexposed,no,yes,20,0,over,box label overexposed,yes
+device1_printed_06.jpg,device1,PF5VLFT4,printed_only,underexposed,no,yes,20,0,under,box label underexposed,yes
+device1_printed_07.jpg,device1,PF5VLFT4,printed_only,underexposed,no,yes,20,0,under,box label underexposed,yes
+device1_dual_01.jpg,device1,PF5VLFT4,dual_code,expose_for_printed,yes,yes,20,0,printed_priority,"dual code, exposure biased to printed label",yes
+device1_dual_02.jpg,device1,PF5VLFT4,dual_code,expose_for_printed,yes,yes,20,0,printed_priority,"dual code, exposure biased to printed label",yes
+device1_dual_03.jpg,device1,PF5VLFT4,dual_code,expose_for_printed,yes,yes,20,0,printed_priority,"dual code, exposure biased to printed label",yes
+device1_dual_04.jpg,device1,PF5VLFT4,dual_code,expose_for_printed,yes,yes,20,0,printed_priority,"dual code, exposure biased to printed label",yes
+device1_dual_05.jpg,device1,PF5VLFT4,dual_code,expose_for_printed,yes,yes,20,0,printed_priority,"dual code, exposure biased to printed label",yes
+device1_dual_06.jpg,device1,PF5VLFT4,dual_code,expose_for_engraved,yes,yes,20,0,engraved_priority,"dual code, exposure biased to engraved code",yes
+device1_dual_07.jpg,device1,PF5VLFT4,dual_code,expose_for_engraved,yes,yes,20,0,engraved_priority,"dual code, exposure biased to engraved code",yes
+device1_dual_08.jpg,device1,PF5VLFT4,dual_code,expose_for_engraved,yes,yes,20,0,engraved_priority,"dual code, exposure biased to engraved code",yes
+device1_dual_09.jpg,device1,PF5VLFT4,dual_code,expose_for_engraved,yes,yes,20,0,engraved_priority,"dual code, exposure biased to engraved code",yes
+device1_dual_10.jpg,device1,PF5VLFT4,dual_code,expose_for_engraved,yes,yes,20,0,engraved_priority,"dual code, exposure biased to engraved code",yes
+device1_dual_11.jpg,device1,PF5VLFT4,dual_code,auto,yes,yes,20,0,auto,"dual code, auto exposure",yes
+device1_dual_12.jpg,device1,PF5VLFT4,dual_code,auto,yes,yes,20,0,auto,"dual code, auto exposure",yes
+device1_dual_13.jpg,device1,PF5VLFT4,dual_code,auto,yes,yes,20,0,auto,"dual code, auto exposure",yes
+device1_dual_14.jpg,device1,PF5VLFT4,dual_code,auto,yes,yes,20,0,auto,"dual code, auto exposure",yes
+device1_dual_15.jpg,device1,PF5VLFT4,dual_code,auto,yes,yes,20,0,auto,"dual code, auto exposure",yes
