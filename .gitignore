@@ -21,8 +21,6 @@ build/
 .codeartsdoer/
 
 # Dataset images (keep structure, ignore raw images)
-dataset/raw/*
-dataset/results/*
 !dataset/raw/.gitkeep
 !dataset/results/.gitkeep
 
