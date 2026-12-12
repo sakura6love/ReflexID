@@ -137,8 +137,9 @@ async function createTask() {
   try {
     const res = await api.post("/api/tasks", { template_key: key, device_model: model });
     await loadTask(res.task_id);
-    toast("采集清单已生成", "ok");
-    setView("verify");
+    toast("采集清单已生成，直接开始拍第一项", "ok");
+    // 建完就进拍摄页，少一步点击：演示和现场采集都是「立即可拍」更顺
+    setView("capture");
   } catch (error) {
     toast(error.message, "err");
   }
@@ -752,7 +753,7 @@ document.addEventListener("change", async (event) => {
   const form = new FormData();
   form.append("item_key", state.itemKey);
   form.append("mode", currentItem().kind === "coframe" ? "coframe" : "single");
-  form.append("file", file, "photo.jpg");
+  form.append("file", await shrinkForUpload(file), "photo.jpg");
   try {
     const data = await api.form(`/api/tasks/${state.task.task.id}/captures`, form);
     const sn = data.result.predicted_sn;
@@ -767,6 +768,28 @@ document.addEventListener("change", async (event) => {
 });
 
 /* ------------------------------------------------------------------ 启动 */
+
+async function shrinkForUpload(file, maxSide = 2048) {
+  // 手机直出照片常见 3000–4000 px，原样上传在 2C4G 上要 10 秒以上；
+  // 长边压到 2048 后 SN 字符仍远大于识别所需笔画宽度，传输与解码快一个量级。
+  try {
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
+    if (scale >= 1) return file;
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+    const ctx = canvas.getContext("2d");
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    if (bitmap.close) bitmap.close();
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.94));
+    return blob || file;
+  } catch (error) {
+    console.warn("shrink failed, upload original", error);
+    return file;
+  }
+}
 
 async function boot() {
   refreshEngine();

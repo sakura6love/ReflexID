@@ -351,10 +351,16 @@ export class GuidanceCamera {
   async captureBlob() {
     const video = this.video;
     const canvas = document.createElement("canvas");
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
-    canvas.getContext("2d").drawImage(video, 0, 0);
-    return new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.92));
+    // 手机上 videoWidth 常是 1920 以上；原样上传在 2C4G 机器上要 10 秒以上。
+    // 按长边 2048 压缩：SN 字符仍然远大于识别所需的最小笔画宽度，但传输与解码快一个量级。
+    const maxSide = 2048;
+    const scale = Math.min(1, maxSide / Math.max(video.videoWidth, video.videoHeight));
+    canvas.width = Math.round(video.videoWidth * scale);
+    canvas.height = Math.round(video.videoHeight * scale);
+    const ctx = canvas.getContext("2d");
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    return new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.94));
   }
 
   stop() {
