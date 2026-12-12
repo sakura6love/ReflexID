@@ -757,10 +757,24 @@ document.addEventListener("change", async (event) => {
   try {
     const data = await api.form(`/api/tasks/${state.task.task.id}/captures`, form);
     const sn = data.result.predicted_sn;
+    const quality = data.quality || {};
+    const verdict = quality.verdict || {};
+    const ISSUE_TEXT = {
+      too_dark: "画面偏暗：靠近光源或开灯再拍",
+      glare: "有反光：换一个角度，避开灯管直射",
+      blurry: "不够清晰：拿稳或点屏幕重新对焦",
+      overexposed: "过曝了：避开强光或降低曝光",
+    };
+    const issues = (verdict.issues || []).map((key) => ISSUE_TEXT[key] || key);
+    const verdictText = issues.length
+      ? issues.join("；")
+      : sn
+      ? "画面质量合格，可以进入核验"
+      : "画面清晰，但没有读到 SN：请把 SN 字符框在画面中间、占宽 1/3 以上";
     holder.innerHTML = `
       <img src="${esc(data.thumb_url)}" style="width:100%;border-radius:12px;border:1px solid var(--line)" />
       <div class="sn-read ${sn ? "" : "none"}" style="font-size:20px">${sn ? esc(sn) : "未识别到 SN"}</div>
-      <p class="small muted" style="margin:0">${esc((data.quality.facts || {}).message || "")}</p>
+      <p class="small muted" style="margin:0">${esc(verdictText)}</p>
       <button class="btn primary wide" style="margin-top:12px" data-action="goto" data-nav="verify">回到核验</button>`;
   } catch (error) {
     holder.innerHTML = `<p class="small" style="color:var(--danger)">${esc(error.message)}</p>`;
