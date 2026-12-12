@@ -1,0 +1,9 @@
+sample_id,filename,region_type,task_type,pair_id,true_sn,predicted,status,edit_distance,is_exact,elapsed_ms,branch
+device1_dual_01_prt,device1_dual_01.jpg,printed,dual,pair_device1_dual_01,PF5VLFT4,SN PFSTLFTA,ok,6,False,1185,original
+device1_dual_01_eng,device1_dual_01.jpg,engraved,dual,pair_device1_dual_01,PF5VLFT4,ARLARSN,ok,8,False,1050,original
+device1_dual_04_prt,device1_dual_04.jpg,printed,dual,pair_device1_dual_04,PF5VLFT4,SN:PFSYLFTA,ok,6,False,1029,original
+device1_dual_04_eng,device1_dual_04.jpg,engraved,dual,pair_device1_dual_04,PF5VLFT4,SALRRREN,ok,8,False,994,original
+device1_dual_05_prt,device1_dual_05.jpg,printed,dual,pair_device1_dual_05,PF5VLFT4,SNPFSILFR,ok,6,False,1235,original
+device1_dual_05_eng,device1_dual_05.jpg,engraved,dual,pair_device1_dual_05,PF5VLFT4,AALRRENE,ok,8,False,1214,original
+device1_dual_12_prt,device1_dual_12.jpg,printed,dual,pair_device1_dual_12,PF5VLFT4,SN:PF5VLFT4,ok,3,False,918,original
+device1_dual_12_eng,device1_dual_12.jpg,engraved,dual,pair_device1_dual_12,PF5VLFT4,ARLARRNE R,ok,10,False,1143,original

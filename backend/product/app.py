@@ -1,0 +1,472 @@
+"""视证通 · ReflexID 产品后端（A 方案：移动端 H5 + 云上后端）。
+
+页面：
+    GET /                     五页面前端（采集 / 清单 / 拍摄 / 核验 / 报告）
+接口：
+    GET  /api/health          存活
+    GET  /api/ready           模型是否可推理
+    GET  /api/templates       规则模板
+    POST /api/tasks           建任务（按模板生成采集清单）
+    GET  /api/tasks           任务列表
+    GET  /api/tasks/{id}      任务详情
+    POST /api/tasks/{id}/captures   上传一张取证照片并识别
+    POST /api/scan/frame      实时引导：扫一帧，返回候选与建议
+    POST /api/tasks/{id}/decide     规则核验
+    GET  /api/tasks/{id}/report     核验报告
+    GET  /api/tasks/{id}/export     导出证据包（JSON）
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import time
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
+
+from . import db
+from .analyzer import candidates_from_detections, interpret
+from .decide import decide, persist
+from .imaging import (
+    ImageRejected,
+    decode,
+    make_thumb,
+    quality_metrics,
+    quality_verdict,
+    save_image,
+)
+from .rules import TEMPLATES, get_template
+from .scanner import DET_MODEL, REC_MODEL, engine_ready, ocr_once, recognize, scan_frame, warmup
+
+BASE_DIR = Path(__file__).resolve().parent
+STATIC_DIR = BASE_DIR / "static"
+DATA_DIR = Path(os.environ.get("REFLEXID_DATA_DIR", str(BASE_DIR.parent.parent / "data")))
+UPLOAD_DIR = DATA_DIR / "uploads"
+THUMB_DIR = DATA_DIR / "thumbs"
+UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+THUMB_DIR.mkdir(parents=True, exist_ok=True)
+
+MAX_UPLOAD_BYTES = 12 * 1024 * 1024
+SCAN_MAX_SIDE = 900
+UI_VERSION = "1.0.0"
+
+_scan_lock = asyncio.Lock()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    THUMB_DIR.mkdir(parents=True, exist_ok=True)
+    db.get_engine()
+    if os.environ.get("REFLEXID_EAGER_LOAD", "0") == "1":
+        try:
+            await run_in_threadpool(warmup)
+        except Exception as exc:  # noqa: BLE001 - 预热失败不应阻止服务启动
+            print(f"[warn] OCR warmup failed: {exc}")
+    yield
+
+
+app = FastAPI(title="视证通 ReflexID", version=UI_VERSION, lifespan=lifespan)
+
+if STATIC_DIR.exists():
+    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+app.mount("/media/uploads", StaticFiles(directory=str(UPLOAD_DIR)), name="uploads")
+app.mount("/media/thumbs", StaticFiles(directory=str(THUMB_DIR)), name="thumbs")
+
+
+def _media_url(path: str, kind: str = "uploads") -> str:
+    try:
+        name = Path(path).name
+        parent = Path(path).parent.name
+        return f"/media/{kind}/{parent}/{name}"
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+@app.get("/")
+def index():
+    page = STATIC_DIR / "index.html"
+    if not page.exists():
+        raise HTTPException(status_code=500, detail="前端资源缺失")
+    return FileResponse(page)
+
+
+@app.get("/api/health")
+def health():
+    return {"status": "alive", "version": UI_VERSION, "time": db.now_iso()}
+
+
+@app.get("/api/ready")
+def ready():
+    loaded = engine_ready()
+    return JSONResponse(
+        status_code=200 if loaded else 503,
+        content={"status": "ready" if loaded else "not_ready", "model_loaded": loaded,
+                 "models": {"det": DET_MODEL, "rec": REC_MODEL}},
+    )
+
+
+@app.get("/api/templates")
+def templates():
+    return {"templates": TEMPLATES}
+
+
+@app.post("/api/tasks")
+async def create_task(payload: dict):
+    key = (payload or {}).get("template_key", "")
+    template = get_template(key)
+    if not template:
+        raise HTTPException(status_code=400, detail="未知的规则模板")
+
+    task_id = db.new_id("t")
+    stamp = db.now_iso()
+    with db.conn() as connection:
+        connection.execute(
+            db.tasks.insert().values(
+                id=task_id,
+                template_key=template["key"],
+                template_name=template["name"],
+                device_model=(payload.get("device_model") or "")[:120],
+                delivery_type=template.get("delivery", ""),
+                region_rule=template.get("region", ""),
+                status="collecting",
+                note=(payload.get("note") or "")[:500],
+                created_at=stamp,
+                updated_at=stamp,
+            )
+        )
+        for item in template["items"]:
+            connection.execute(
+                db.task_items.insert().values(
+                    task_id=task_id,
+                    item_key=item["key"],
+                    label=item["label"],
+                    hint=item.get("hint", ""),
+                    kind=item["kind"],
+                    required=int(item.get("required", 1)),
+                    seq=item.get("seq", 0),
+                    state="pending",
+                )
+            )
+        db.audit(connection, task_id, "create", {"template": template["key"]})
+    return {"task_id": task_id}
+
+
+def _task_bundle(connection, task_id: str) -> dict:
+    task = db.get_task(connection, task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    items = db.list_items(connection, task_id)
+    captures = db.list_captures(connection, task_id)
+    results = db.list_results(connection, task_id)
+    decision = db.latest_decision(connection, task_id)
+    if decision:
+        # 决策表只存状态/检查项/原因；headline 与计数在读取时按检查项重算，
+        # 保证老任务也能显示完整结论（而不是"通过 0 · 待补 0 · 失败 0"）。
+        checks = decision.get("checks") or []
+        decision["summary"] = {
+            "pass": sum(1 for c in checks if c.get("status") == "pass"),
+            "warn": sum(1 for c in checks if c.get("status") == "warn"),
+            "fail": sum(1 for c in checks if c.get("status") == "fail"),
+        }
+        if not decision.get("headline"):
+            decision["headline"] = {
+                "pass": "材料齐全，标识一致，可提交官方核验",
+                "fail": "两侧标识不一致，请勿提交",
+            }.get(decision.get("status"), "还需补齐材料或重拍，当前不建议提交")
+
+    results_by_capture = {r["capture_id"]: r for r in results}
+    for cap in captures:
+        cap["image_url"] = _media_url(cap["image_path"], "uploads")
+        cap["thumb_url"] = _media_url(cap["thumb_path"], "thumbs") if cap.get("thumb_path") else cap["image_url"]
+        cap["result"] = results_by_capture.get(cap["id"])
+
+    template = get_template(task["template_key"]) or {}
+    done = 0
+    total = 0
+    for item in items:
+        if item["required"]:
+            total += 1
+            if any(c["item_key"] == item["item_key"] for c in captures):
+                done += 1
+
+    return {
+        "task": task,
+        "template": template,
+        "items": items,
+        "captures": captures,
+        "results": results,
+        "decision": decision,
+        "progress": {"done": done, "total": total},
+    }
+
+
+@app.get("/api/tasks")
+def list_tasks():
+    with db.conn() as connection:
+        rows = connection.execute(
+            db.select(db.tasks).order_by(db.tasks.c.created_at.desc()).limit(50)
+        ).all()
+        out = []
+        for row in rows:
+            task = db.row_to_dict(row)
+            items = db.list_items(connection, task["id"])
+            caps = db.list_captures(connection, task["id"])
+            latest = db.latest_decision(connection, task["id"])
+            task["required_total"] = sum(1 for i in items if i["required"])
+            task["captured"] = len({c["item_key"] for c in caps})
+            task["decision_status"] = (latest or {}).get("status", "")
+            out.append(task)
+        return {"tasks": out}
+
+
+@app.get("/api/tasks/{task_id}")
+def task_detail(task_id: str):
+    with db.conn() as connection:
+        return _task_bundle(connection, task_id)
+
+
+@app.delete("/api/tasks/{task_id}")
+def delete_task(task_id: str):
+    with db.conn() as connection:
+        if not db.get_task(connection, task_id):
+            raise HTTPException(status_code=404, detail="任务不存在")
+        connection.execute(db.captures.delete().where(db.captures.c.task_id == task_id))
+        connection.execute(db.results.delete().where(db.results.c.task_id == task_id))
+        connection.execute(db.decisions.delete().where(db.decisions.c.task_id == task_id))
+        connection.execute(db.task_items.delete().where(db.task_items.c.task_id == task_id))
+        connection.execute(db.tasks.delete().where(db.tasks.c.id == task_id))
+    return {"deleted": task_id}
+
+
+@app.post("/api/tasks/{task_id}/captures")
+async def upload_capture(
+    task_id: str,
+    item_key: str = Form(...),
+    mode: str = Form("single"),
+    region: str = Form(""),
+    file: UploadFile = File(...),
+):
+    data = await file.read(MAX_UPLOAD_BYTES + 1)
+    await file.close()
+    if not data:
+        raise HTTPException(status_code=400, detail="上传内容为空")
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="图片超过 12 MB")
+
+    try:
+        img = await run_in_threadpool(decode, data)
+    except ImageRejected as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    with db.conn() as connection:
+        task = db.get_task(connection, task_id)
+        if not task:
+            raise HTTPException(status_code=404, detail="任务不存在")
+        items = db.list_items(connection, task_id)
+        item = next((i for i in items if i["item_key"] == item_key), None)
+        if item is None:
+            raise HTTPException(status_code=400, detail="该任务没有这个采集项")
+
+    capture_id = db.new_id("c")
+    stamp = db.now_iso()
+    task_dir = UPLOAD_DIR / task_id
+    image_path = task_dir / f"{capture_id}.jpg"
+    thumb_path = THUMB_DIR / task_id / f"{capture_id}.jpg"
+    await run_in_threadpool(save_image, img, image_path, 92)
+    await run_in_threadpool(save_image, make_thumb(img), thumb_path, 82)
+
+    region_tuple = None
+    if region.strip():
+        try:
+            parts = [int(float(v)) for v in region.split(",")]
+            if len(parts) == 4:
+                region_tuple = (parts[0], parts[1], parts[2], parts[3])
+        except ValueError:
+            region_tuple = None
+
+    started = time.time()
+    result = await run_in_threadpool(recognize, img, region_tuple, (0, 90, 180, 270) if mode == "single" else (0,))
+    metrics = await run_in_threadpool(quality_metrics, img)
+    verdict = quality_verdict(metrics)
+    facts = result.get("facts", {})
+
+    quality = {
+        "metrics": metrics,
+        "verdict": verdict,
+        "facts": facts,
+        "orientation": result.get("orientation", 0),
+        "coframe": {"both_found": bool(facts.get("both_found")), "found": facts.get("found", [])},
+    }
+
+    with db.conn() as connection:
+        connection.execute(
+            db.captures.insert().values(
+                id=capture_id,
+                task_id=task_id,
+                item_key=item_key,
+                mode=mode,
+                image_path=str(image_path),
+                thumb_path=str(thumb_path),
+                width=int(img.shape[1]),
+                height=int(img.shape[0]),
+                quality=db.jdump(quality),
+                created_at=stamp,
+            )
+        )
+        connection.execute(
+            db.results.insert().values(
+                capture_id=capture_id,
+                task_id=task_id,
+                item_key=item_key,
+                predicted_sn=result.get("predicted_sn", ""),
+                candidates=db.jdump(result.get("candidates", [])),
+                raw_texts=db.jdump(result.get("raw_texts", [])),
+                status=result.get("status", "empty"),
+                score=str(result.get("score", 0)),
+                orientation=int(result.get("orientation", 0)),
+                elapsed_ms=int(result.get("elapsed_ms", 0)),
+                engine=f"{DET_MODEL}+{REC_MODEL}",
+                created_at=stamp,
+            )
+        )
+        state = "ok" if result.get("status") == "ok" else "warn"
+        connection.execute(
+            db.task_items.update()
+            .where((db.task_items.c.task_id == task_id) & (db.task_items.c.item_key == item_key))
+            .values(state=state)
+        )
+        connection.execute(
+            db.tasks.update().where(db.tasks.c.id == task_id).values(updated_at=stamp)
+        )
+        db.audit(connection, task_id, "capture", {"item": item_key, "status": result.get("status")})
+
+    return {
+        "capture_id": capture_id,
+        "image_url": _media_url(str(image_path), "uploads"),
+        "thumb_url": _media_url(str(thumb_path), "thumbs"),
+        "quality": quality,
+        "result": {
+            "status": result.get("status"),
+            "predicted_sn": result.get("predicted_sn", ""),
+            "score": result.get("score", 0),
+            "candidates": result.get("candidates", []),
+            "raw_texts": result.get("raw_texts", []),
+            "orientation": result.get("orientation", 0),
+            "tries": result.get("tries", []),
+            "elapsed_ms": result.get("elapsed_ms", 0),
+        },
+        "elapsed_ms": int((time.time() - started) * 1000),
+    }
+
+
+@app.post("/api/scan/frame")
+async def scan_live_frame(
+    mode: str = Form("single"),
+    session: str = Form(""),
+    file: UploadFile = File(...),
+):
+    """实时引导：扫一帧。上一帧未完成时直接返回 busy，绝不排队。"""
+    data = await file.read(3 * 1024 * 1024)
+    await file.close()
+    if not data:
+        raise HTTPException(status_code=400, detail="空帧")
+
+    if _scan_lock.locked():
+        return {"busy": True, "session": session}
+
+    async with _scan_lock:
+        try:
+            img = await run_in_threadpool(decode, data)
+        except ImageRejected as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        result = await run_in_threadpool(scan_frame, img, mode, session)
+        return {"busy": False, **result}
+
+
+@app.post("/api/scan/ping")
+async def scan_ping(payload: dict):
+    """前端把本地算出的质量指标发上来，这里只回确认与版本，便于记录引导链路。"""
+    return {"ok": True, "ts": time.time(), "models": {"det": DET_MODEL, "rec": REC_MODEL}}
+
+
+@app.post("/api/tasks/{task_id}/decide")
+def decide_task(task_id: str):
+    with db.conn() as connection:
+        bundle = _task_bundle(connection, task_id)
+    decision = decide(bundle["task"], bundle["items"], bundle["captures"], bundle["results"])
+    decision["id"] = persist(task_id, decision)
+    return decision
+
+
+@app.get("/api/tasks/{task_id}/report")
+def task_report(task_id: str):
+    with db.conn() as connection:
+        bundle = _task_bundle(connection, task_id)
+        decision = bundle["decision"]
+        if not decision:
+            fresh = decide(bundle["task"], bundle["items"], bundle["captures"], bundle["results"])
+            fresh["id"] = persist(task_id, fresh)
+            decision = fresh
+            bundle["decision"] = decision
+        return {
+            "task": bundle["task"],
+            "template": bundle["template"],
+            "items": bundle["items"],
+            "captures": [
+                {
+                    "id": c["id"],
+                    "item_key": c["item_key"],
+                    "image_url": c["image_url"],
+                    "quality": c["quality"],
+                    "result": c["result"],
+                    "created_at": c["created_at"],
+                }
+                for c in bundle["captures"]
+            ],
+            "decision": decision,
+            "disclaimer": "本结果只用于材料完整性与一致性预检，不代表官方核验结论。",
+        }
+
+
+@app.get("/api/tasks/{task_id}/export")
+def export_task(task_id: str):
+    with db.conn() as connection:
+        bundle = _task_bundle(connection, task_id)
+        decision = bundle["decision"] or decide(
+            bundle["task"], bundle["items"], bundle["captures"], bundle["results"]
+        )
+        payload = {
+            "task": bundle["task"],
+            "template": bundle["template"],
+            "items": bundle["items"],
+            "captures": [
+                {
+                    "id": c["id"],
+                    "item_key": c["item_key"],
+                    "mode": c["mode"],
+                    "image_url": c["image_url"],
+                    "quality": c["quality"],
+                    "result": c["result"],
+                }
+                for c in bundle["captures"]
+            ],
+            "decision": decision,
+            "generated_at": db.now_iso(),
+            "engine": {"det": DET_MODEL, "rec": REC_MODEL},
+        }
+        db.audit(connection, task_id, "export", {})
+    return JSONResponse(
+        content=payload,
+        headers={"Content-Disposition": f'attachment; filename="reflexid-{task_id}.json"'},
+    )
+
+
+@app.exception_handler(Exception)
+async def unhandled(_request, exc: Exception):  # noqa: ANN001
+    return JSONResponse(status_code=500, content={"detail": f"服务内部错误：{type(exc).__name__}"})

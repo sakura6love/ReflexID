@@ -1,0 +1,9 @@
+sample_id,filename,region_type,task_type,pair_id,true_sn,predicted,status,edit_distance,is_exact,elapsed_ms,branch
+device1_dual_01_prt,device1_dual_01.jpg,printed,dual,pair_device1_dual_01,PF5VLFT4,S,ok,8,False,1026,gradient
+device1_dual_01_eng,device1_dual_01.jpg,engraved,dual,pair_device1_dual_01,PF5VLFT4,,ambiguous,8,False,1384,gradient
+device1_dual_04_prt,device1_dual_04.jpg,printed,dual,pair_device1_dual_04,PF5VLFT4,S,ok,8,False,1121,gradient
+device1_dual_04_eng,device1_dual_04.jpg,engraved,dual,pair_device1_dual_04,PF5VLFT4,BSSSS NS,ok,8,False,1279,gradient
+device1_dual_05_prt,device1_dual_05.jpg,printed,dual,pair_device1_dual_05,PF5VLFT4,S9,ok,8,False,1184,gradient
+device1_dual_05_eng,device1_dual_05.jpg,engraved,dual,pair_device1_dual_05,PF5VLFT4,,ambiguous,8,False,1426,gradient
+device1_dual_12_prt,device1_dual_12.jpg,printed,dual,pair_device1_dual_12,PF5VLFT4,,empty,8,False,934,gradient
+device1_dual_12_eng,device1_dual_12.jpg,engraved,dual,pair_device1_dual_12,PF5VLFT4,,ambiguous,8,False,1348,gradient

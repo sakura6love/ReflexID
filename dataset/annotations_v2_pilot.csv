@@ -1,0 +1,15 @@
+sample_id,device_id,session_id,pair_id,frame_id,filename,region_type,true_sn,condition,split,x,y,width,height,task_type,base_frame_id
+device1_dual_01_prt,device1,unknown,pair_device1_dual_01,frame_device1_dual_01,device1_dual_01.jpg,printed,PF5VLFT4,expose_for_printed,val,1176,2404,446,149,dual,frame_device1_dual_01
+device1_dual_01_eng,device1,unknown,pair_device1_dual_01,frame_device1_dual_01,device1_dual_01.jpg,engraved,PF5VLFT4,expose_for_printed,val,1305,789,203,419,dual,frame_device1_dual_01
+device1_dual_04_prt,device1,unknown,pair_device1_dual_04,frame_device1_dual_04,device1_dual_04.jpg,printed,PF5VLFT4,expose_for_printed,val,1156,2391,480,155,dual,frame_device1_dual_04
+device1_dual_04_eng,device1,unknown,pair_device1_dual_04,frame_device1_dual_04,device1_dual_04.jpg,engraved,PF5VLFT4,expose_for_printed,val,1332,762,169,453,dual,frame_device1_dual_04
+device1_dual_05_prt,device1,unknown,pair_device1_dual_05,frame_device1_dual_05,device1_dual_05.jpg,printed,PF5VLFT4,expose_for_printed,val,1190,2398,453,189,dual,frame_device1_dual_05
+device1_dual_05_eng,device1,unknown,pair_device1_dual_05,frame_device1_dual_05,device1_dual_05.jpg,engraved,PF5VLFT4,expose_for_printed,val,1305,776,203,439,dual,frame_device1_dual_05
+device1_dual_11_prt,device1,unknown,pair_device1_dual_11,frame_device1_dual_11,device1_dual_11.jpg,printed,PF5VLFT4,auto,val,1440,2445,331,115,dual,frame_device1_dual_11
+device1_dual_11_eng,device1,unknown,pair_device1_dual_11,frame_device1_dual_11,device1_dual_11.jpg,engraved,PF5VLFT4,auto,val,1271,891,169,291,dual,frame_device1_dual_11
+device1_dual_12_prt,device1,unknown,pair_device1_dual_12,frame_device1_dual_12,device1_dual_12.jpg,printed,PF5VLFT4,auto,val,1332,2425,439,122,dual,frame_device1_dual_12
+device1_dual_12_eng,device1,unknown,pair_device1_dual_12,frame_device1_dual_12,device1_dual_12.jpg,engraved,PF5VLFT4,auto,val,1284,877,176,412,dual,frame_device1_dual_12
+device1_engraved_02_eng,device1,unknown,,frame_device1_engraved_02,device1_engraved_02.jpg,engraved,PF5VLFT4,normal,val,2048,1661,277,108,single,
+device1_engraved_08_eng,device1,unknown,,frame_device1_engraved_08,device1_engraved_08.jpg,engraved,PF5VLFT4,strong_light,val,2089,1708,291,81,single,
+device1_engraved_17_eng,device1,unknown,,frame_device1_engraved_17,device1_engraved_17.jpg,engraved,PF5VLFT4,normal,val,1303,1381,71,269,single,
+device1_engraved_23_eng,device1,unknown,,frame_device1_engraved_23,device1_engraved_23.jpg,engraved,PF5VLFT4,normal,val,1588,1796,351,81,single,

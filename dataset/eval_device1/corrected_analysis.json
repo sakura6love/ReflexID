@@ -1,0 +1,262 @@
+{
+  "review_split": {
+    "online_review_count": 11,
+    "dir_uncertain_consistent_count": 0,
+    "offline_selection_error_count": 2,
+    "note": "online_review 仅用图像/候选/分数/固定规则，不含真值；offline_selection_error 需真值，单列不并入 online_review；N=21"
+  },
+  "by_object_role": {
+    "package": {
+      "original": {
+        "n": 2,
+        "exact": 1,
+        "accuracy": 0.5,
+        "cer": 0.5
+      },
+      "clahe": {
+        "n": 2,
+        "exact": 2,
+        "accuracy": 1.0,
+        "cer": 0.0
+      },
+      "gradient": {
+        "n": 2,
+        "exact": 1,
+        "accuracy": 0.5,
+        "cer": 0.0625
+      }
+    },
+    "body": {
+      "original": {
+        "n": 2,
+        "exact": 1,
+        "accuracy": 0.5,
+        "cer": 0.375
+      },
+      "clahe": {
+        "n": 2,
+        "exact": 1,
+        "accuracy": 0.5,
+        "cer": 0.5
+      },
+      "gradient": {
+        "n": 2,
+        "exact": 0,
+        "accuracy": 0.0,
+        "cer": 1.0
+      }
+    },
+    "unknown": {
+      "original": {
+        "n": 17,
+        "exact": 10,
+        "accuracy": 0.5882352941176471,
+        "cer": 0.2647058823529412
+      },
+      "clahe": {
+        "n": 17,
+        "exact": 10,
+        "accuracy": 0.5882352941176471,
+        "cer": 0.23529411764705882
+      },
+      "gradient": {
+        "n": 17,
+        "exact": 2,
+        "accuracy": 0.11764705882352941,
+        "cer": 0.5367647058823529
+      }
+    }
+  },
+  "by_legacy_region_type": {
+    "printed": {
+      "original": {
+        "n": 5,
+        "exact": 2,
+        "accuracy": 0.4,
+        "cer": 0.275
+      },
+      "clahe": {
+        "n": 5,
+        "exact": 2,
+        "accuracy": 0.4,
+        "cer": 0.45
+      },
+      "gradient": {
+        "n": 5,
+        "exact": 0,
+        "accuracy": 0.0,
+        "cer": 0.975
+      }
+    },
+    "engraved": {
+      "original": {
+        "n": 16,
+        "exact": 10,
+        "accuracy": 0.625,
+        "cer": 0.3046875
+      },
+      "clahe": {
+        "n": 16,
+        "exact": 11,
+        "accuracy": 0.6875,
+        "cer": 0.171875
+      },
+      "gradient": {
+        "n": 16,
+        "exact": 3,
+        "accuracy": 0.1875,
+        "cer": 0.3984375
+      }
+    }
+  },
+  "review_detail": [
+    {
+      "sample_id": "device1_dual_01_prt",
+      "object_role": "body",
+      "online_review": false,
+      "dir_uncertain_consistent": false,
+      "offline_selection_error": false
+    },
+    {
+      "sample_id": "device1_dual_01_eng",
+      "object_role": "package",
+      "online_review": false,
+      "dir_uncertain_consistent": false,
+      "offline_selection_error": true
+    },
+    {
+      "sample_id": "device1_dual_02_eng",
+      "object_role": "unknown",
+      "online_review": true,
+      "dir_uncertain_consistent": false,
+      "offline_selection_error": false
+    },
+    {
+      "sample_id": "device1_dual_03_eng",
+      "object_role": "unknown",
+      "online_review": false,
+      "dir_uncertain_consistent": false,
+      "offline_selection_error": true
+    },
+    {
+      "sample_id": "device1_dual_04_prt",
+      "object_role": "unknown",
+      "online_review": false,
+      "dir_uncertain_consistent": false,
+      "offline_selection_error": false
+    },
+    {
+      "sample_id": "device1_dual_04_eng",
+      "object_role": "unknown",
+      "online_review": true,
+      "dir_uncertain_consistent": false,
+      "offline_selection_error": false
+    },
+    {
+      "sample_id": "device1_dual_05_prt",
+      "object_role": "unknown",
+      "online_review": true,
+      "dir_uncertain_consistent": false,
+      "offline_selection_error": false
+    },
+    {
+      "sample_id": "device1_dual_05_eng",
+      "object_role": "unknown",
+      "online_review": true,
+      "dir_uncertain_consistent": false,
+      "offline_selection_error": false
+    },
+    {
+      "sample_id": "device1_dual_06_eng",
+      "object_role": "unknown",
+      "online_review": true,
+      "dir_uncertain_consistent": false,
+      "offline_selection_error": false
+    },
+    {
+      "sample_id": "device1_dual_07_eng",
+      "object_role": "unknown",
+      "online_review": true,
+      "dir_uncertain_consistent": false,
+      "offline_selection_error": false
+    },
+    {
+      "sample_id": "device1_dual_08_eng",
+      "object_role": "unknown",
+      "online_review": false,
+      "dir_uncertain_consistent": false,
+      "offline_selection_error": false
+    },
+    {
+      "sample_id": "device1_dual_09_eng",
+      "object_role": "unknown",
+      "online_review": true,
+      "dir_uncertain_consistent": false,
+      "offline_selection_error": false
+    },
+    {
+      "sample_id": "device1_dual_10_eng",
+      "object_role": "unknown",
+      "online_review": true,
+      "dir_uncertain_consistent": false,
+      "offline_selection_error": false
+    },
+    {
+      "sample_id": "device1_dual_11_prt",
+      "object_role": "unknown",
+      "online_review": true,
+      "dir_uncertain_consistent": false,
+      "offline_selection_error": false
+    },
+    {
+      "sample_id": "device1_dual_11_eng",
+      "object_role": "unknown",
+      "online_review": true,
+      "dir_uncertain_consistent": false,
+      "offline_selection_error": false
+    },
+    {
+      "sample_id": "device1_dual_12_prt",
+      "object_role": "body",
+      "online_review": true,
+      "dir_uncertain_consistent": false,
+      "offline_selection_error": false
+    },
+    {
+      "sample_id": "device1_dual_12_eng",
+      "object_role": "package",
+      "online_review": false,
+      "dir_uncertain_consistent": false,
+      "offline_selection_error": false
+    },
+    {
+      "sample_id": "device1_engraved_02_eng",
+      "object_role": "unknown",
+      "online_review": false,
+      "dir_uncertain_consistent": false,
+      "offline_selection_error": false
+    },
+    {
+      "sample_id": "device1_engraved_08_eng",
+      "object_role": "unknown",
+      "online_review": false,
+      "dir_uncertain_consistent": false,
+      "offline_selection_error": false
+    },
+    {
+      "sample_id": "device1_engraved_17_eng",
+      "object_role": "unknown",
+      "online_review": false,
+      "dir_uncertain_consistent": false,
+      "offline_selection_error": false
+    },
+    {
+      "sample_id": "device1_engraved_23_eng",
+      "object_role": "unknown",
+      "online_review": false,
+      "dir_uncertain_consistent": false,
+      "offline_selection_error": false
+    }
+  ],
+  "note": "object_role 已确认者按 package/body 归组，其余 unknown；by_legacy_region_type 仅作旧标签组参考，非已验证身份；复用已有预测，未重跑。"
+}

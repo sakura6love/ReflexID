@@ -1,0 +1,69 @@
+{
+  "applied": [
+    {
+      "sample_id": "device1_dual_01_prt",
+      "before": {
+        "object_role": "unknown",
+        "marking_type": "unknown",
+        "note": "dual code, exposure biased to printed label",
+        "region_type_source": "printed"
+      },
+      "after": {
+        "object_role": "body",
+        "marking_type": "unknown",
+        "note": "dual code, exposure biased to printed label | 机身底壳低对比表面标记，具体工艺待确认",
+        "region_type_source": "printed"
+      },
+      "basis": "用户完整原图+坐标核实 (2026-12-13)"
+    },
+    {
+      "sample_id": "device1_dual_01_eng",
+      "before": {
+        "object_role": "unknown",
+        "marking_type": "unknown",
+        "note": "dual code, exposure biased to printed label",
+        "region_type_source": "engraved"
+      },
+      "after": {
+        "object_role": "package",
+        "marking_type": "printed_label",
+        "note": "dual code, exposure biased to printed label | 人工核实：纸箱印刷标签",
+        "region_type_source": "engraved"
+      },
+      "basis": "用户完整原图+坐标核实 (2026-12-13)"
+    },
+    {
+      "sample_id": "device1_dual_12_prt",
+      "before": {
+        "object_role": "unknown",
+        "marking_type": "unknown",
+        "note": "dual code, auto exposure",
+        "region_type_source": "printed"
+      },
+      "after": {
+        "object_role": "body",
+        "marking_type": "unknown",
+        "note": "dual code, auto exposure | 机身底壳低对比表面标记，具体工艺待确认",
+        "region_type_source": "printed"
+      },
+      "basis": "用户完整原图+坐标核实 (2026-12-13)"
+    },
+    {
+      "sample_id": "device1_dual_12_eng",
+      "before": {
+        "object_role": "unknown",
+        "marking_type": "unknown",
+        "note": "dual code, auto exposure",
+        "region_type_source": "engraved"
+      },
+      "after": {
+        "object_role": "package",
+        "marking_type": "printed_label",
+        "note": "dual code, auto exposure | 人工核实：纸箱印刷标签",
+        "region_type_source": "engraved"
+      },
+      "basis": "用户完整原图+坐标核实 (2026-12-13)"
+    }
+  ],
+  "backup": "dataset\\_backup_rolectx_20261213_035650"
+}

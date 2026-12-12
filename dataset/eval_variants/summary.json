@@ -1,0 +1,70 @@
+{
+  "annotations": "dataset\\annotations_v2_pilot.csv",
+  "model": {
+    "device": "cpu",
+    "det_model": "PP-OCRv5_server_det",
+    "rec_model": "PP-OCRv5_server_rec",
+    "use_doc_orientation_classify": false,
+    "use_doc_unwarping": false,
+    "use_textline_orientation": false,
+    "enable_mkldnn": false,
+    "loaded": true
+  },
+  "branches": {
+    "original": {
+      "regions": 8,
+      "exact": 0,
+      "accuracy": 0.0,
+      "cer_total_edit": 55,
+      "cer_total_true_chars": 64,
+      "cer": 0.859375,
+      "run_errors": 0,
+      "dual_tasks": 4,
+      "dual_success": 0,
+      "dual_accuracy": 0.0,
+      "dual_decisions": {
+        "match": 0,
+        "mismatch": 4,
+        "review": 0
+      },
+      "csv": "dataset\\eval_variants\\eval_original.csv"
+    },
+    "clahe": {
+      "regions": 8,
+      "exact": 0,
+      "accuracy": 0.0,
+      "cer_total_edit": 49,
+      "cer_total_true_chars": 64,
+      "cer": 0.765625,
+      "run_errors": 0,
+      "dual_tasks": 4,
+      "dual_success": 0,
+      "dual_accuracy": 0.0,
+      "dual_decisions": {
+        "match": 0,
+        "mismatch": 4,
+        "review": 0
+      },
+      "csv": "dataset\\eval_variants\\eval_clahe.csv"
+    },
+    "gradient": {
+      "regions": 8,
+      "exact": 0,
+      "accuracy": 0.0,
+      "cer_total_edit": 64,
+      "cer_total_true_chars": 64,
+      "cer": 1.0,
+      "run_errors": 0,
+      "dual_tasks": 4,
+      "dual_success": 0,
+      "dual_accuracy": 0.0,
+      "dual_decisions": {
+        "match": 0,
+        "mismatch": 1,
+        "review": 3
+      },
+      "csv": "dataset\\eval_variants\\eval_gradient.csv"
+    }
+  },
+  "note": "各分支独立报告；不依据真值挑选最佳分支；真实原图样本。"
+}

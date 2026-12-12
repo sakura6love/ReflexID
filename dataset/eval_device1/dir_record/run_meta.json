@@ -1,0 +1,16 @@
+{
+  "run_dir": "dataset/eval_device1/dir_record",
+  "snapshot_at": "2026-12-13 03:50:18",
+  "git_commit": "e950def",
+  "manifest_note": "v21(方向记录,仅确认子集)",
+  "current_public_manifest": "dataset/eval_device1/manifest_frozen.csv (= v21)",
+  "archived_manifest_v28": "dataset/eval_device1/manifest_v28.csv",
+  "model": {
+    "det": "PP-OCRv5_server_det",
+    "rec": "PP-OCRv5_server_rec",
+    "device": "cpu",
+    "enable_mkldnn": false
+  },
+  "parse_rule": "strip_label_prefix (SN:/S/N:/SERIAL NO: 明确分隔)",
+  "direction_policy": "argmax(avg OCR score) over 0/90/180/270"
+}

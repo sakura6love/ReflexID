@@ -1,0 +1,9 @@
+sample_id,device_id,session_id,pair_id,frame_id,filename,region_type,condition,split,true_sn,predicted_sn,raw_text,status,error_type,error_message,is_exact,edit_distance,cer,elapsed_ms,image_exists,task_type
+device1_dual_01_prt,device1,unknown,pair_device1_dual_01,frame_device1_dual_01,device1_dual_01.jpg,printed,expose_for_printed,val,PF5VLFT4,SN PFSTLFTA,SN PFSTLFTA,ok,,,False,6,0.750000,1524,True,dual
+device1_dual_01_eng,device1,unknown,pair_device1_dual_01,frame_device1_dual_01,device1_dual_01.jpg,engraved,expose_for_printed,val,PF5VLFT4,ARLARSN,ARLARSN,ok,,,False,8,1.000000,1180,True,dual
+device1_dual_04_prt,device1,unknown,pair_device1_dual_04,frame_device1_dual_04,device1_dual_04.jpg,printed,expose_for_printed,val,PF5VLFT4,SN:PFSYLFTA,SN:PFSYLFTA,ok,,,False,6,0.750000,1182,True,dual
+device1_dual_04_eng,device1,unknown,pair_device1_dual_04,frame_device1_dual_04,device1_dual_04.jpg,engraved,expose_for_printed,val,PF5VLFT4,SALRRREN,SALRRREN,ok,,,False,8,1.000000,1166,True,dual
+device1_dual_05_prt,device1,unknown,pair_device1_dual_05,frame_device1_dual_05,device1_dual_05.jpg,printed,expose_for_printed,val,PF5VLFT4,SNPFSILFR,SNPFSILFR,ok,,,False,6,0.750000,1333,True,dual
+device1_dual_05_eng,device1,unknown,pair_device1_dual_05,frame_device1_dual_05,device1_dual_05.jpg,engraved,expose_for_printed,val,PF5VLFT4,AALRRENE,AALRRENE,ok,,,False,8,1.000000,1338,True,dual
+device1_dual_12_prt,device1,unknown,pair_device1_dual_12,frame_device1_dual_12,device1_dual_12.jpg,printed,auto,val,PF5VLFT4,SN:PF5VLFT4,SN:PF5VLFT4,ok,,,False,3,0.375000,1032,True,dual
+device1_dual_12_eng,device1,unknown,pair_device1_dual_12,frame_device1_dual_12,device1_dual_12.jpg,engraved,auto,val,PF5VLFT4,ARLARRNE R,ARLARRNE R,ok,,,False,10,1.250000,1269,True,dual

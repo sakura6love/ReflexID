@@ -1,0 +1,805 @@
+import { api } from "./api.js";
+import { $, $$, esc, icons, relTime, toast, openSheet, closeSheet, showLoading, arrowSvg } from "./ui.js";
+import { GuidanceCamera, CameraError, cameraSupported, isSecure } from "./camera.js";
+
+const state = {
+  templates: [],
+  selectedTemplate: null,
+  tasks: [],
+  task: null,
+  itemKey: null,
+  view: "home",
+  camera: null,
+  lastCapture: null,
+  engineReady: false,
+};
+
+const VIEW_TITLES = {
+  home: "建任务",
+  tasks: "任务清单",
+  capture: "智能拍摄",
+  verify: "信息核验",
+  report: "任务报告",
+};
+
+/* ------------------------------------------------------------------ 路由 */
+
+function setView(name, options = {}) {
+  if (!VIEW_TITLES[name]) name = "home";
+  if (state.view === "capture" && name !== "capture") teardownCamera();
+  state.view = name;
+  $$(".view").forEach((node) => node.classList.toggle("is-active", node.dataset.view === name));
+  $$(".tab").forEach((node) => node.classList.toggle("is-active", node.dataset.nav === name));
+  document.body.classList.toggle("cam-mode", name === "capture");
+  const renderers = { capture: renderCapture, home: renderHome, tasks: renderTasks, verify: renderVerify, report: renderReport };
+  if (renderers[name]) guardRender(name, renderers[name]);
+  if (!options.silent) window.scrollTo({ top: 0 });
+}
+
+/* 任何一页渲染出错都不留白屏：把错误显示出来，并提示可以回上一页 */
+function guardRender(name, render) {
+  try {
+    render();
+  } catch (error) {
+    console.error(`render ${name} failed`, error);
+    const container = document.querySelector(`#view-${name}`);
+    if (container) {
+      container.innerHTML = `<div class="card">
+        <div class="card-title">这一页没能加载</div>
+        <p class="small muted">${esc(String(error && error.message ? error.message : error))}</p>
+        <button class="btn ghost" data-action="goto" data-nav="home">回到开始</button>
+      </div>`;
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ 顶栏引擎状态 */
+
+async function refreshEngine() {
+  const pill = $("#enginePill");
+  const text = $("#engineText");
+  try {
+    const res = await fetch("/api/ready", { cache: "no-store" });
+    const data = await res.json();
+    state.engineReady = !!data.model_loaded;
+    pill.classList.toggle("is-ready", state.engineReady);
+    pill.classList.toggle("is-loading", !state.engineReady);
+    text.textContent = state.engineReady ? "识别引擎就绪" : "模型加载中";
+  } catch {
+    pill.classList.remove("is-ready");
+    text.textContent = "离线";
+  }
+}
+
+/* ------------------------------------------------------------------ 首页 */
+
+function renderHome() {
+  const container = $("#view-home");
+  if (!state.templates.length) {
+    container.innerHTML = `<div class="skeleton" style="height:120px;margin-bottom:14px"></div>
+      <div class="skeleton" style="height:120px"></div>`;
+  } else {
+    const cards = state.templates
+      .map((tpl) => {
+        const active = state.selectedTemplate === tpl.key;
+        const badge = tpl.policy && tpl.policy.coframe_required
+          ? `<span class="chip warn">需同框</span>`
+          : `<span class="chip ok">可分拍</span>`;
+        return `<button class="tpl ${active ? "is-selected" : ""}" data-action="pick-template" data-key="${esc(tpl.key)}">
+          <div class="tpl-top">
+            <span class="tpl-name">${esc(tpl.name)}</span>
+            <span class="tpl-check"></span>
+          </div>
+          <div class="tpl-meta">
+            <span class="chip">${esc(tpl.region)}</span>
+            <span class="chip">${esc(tpl.category)}</span>
+            <span class="chip">${esc(tpl.delivery)}</span>
+            ${badge}
+          </div>
+          <div class="tpl-sum">${esc(tpl.summary)}</div>
+        </button>`;
+      })
+      .join("");
+    container.innerHTML = `
+      <p class="eyebrow">Step 1 · 规则模板</p>
+      <h1 class="page-title">先选规则，再开始拍</h1>
+      <p class="page-sub">不同地区、品类、配送方式要求的材料不同。选错模板会导致白拍。</p>
+      <div class="tpl-list">${cards}</div>
+      <div class="card">
+        <div class="card-head"><span class="card-title">设备信息（选填）</span><span class="card-note">仅用于报告标注</span></div>
+        <div class="field" style="margin-top:0">
+          <label for="deviceModel">型号</label>
+          <input class="input" id="deviceModel" placeholder="例如 ThinkPad E14 Gen5" autocomplete="off" />
+        </div>
+        <button class="btn primary wide" style="margin-top:16px" data-action="create-task">
+          ${icons.scan} 生成采集清单
+        </button>
+      </div>
+      <div class="card tight" style="margin-top:14px">
+        <div class="row between">
+          <span class="small muted">拍摄前提示</span>
+          <span class="chip">v1.0</span>
+        </div>
+        <p class="small muted" style="margin:10px 0 0;line-height:1.65">
+          手机浏览器需要 <b>HTTPS</b> 才能实时调用摄像头；HTTP 下仍可用「拍照预检」完成上传与诊断。
+        </p>
+      </div>`;
+  }
+}
+
+async function createTask() {
+  const key = state.selectedTemplate;
+  if (!key) {
+    toast("先选一个规则模板", "err");
+    return;
+  }
+  const model = ($("#deviceModel") || {}).value || "";
+  try {
+    const res = await api.post("/api/tasks", { template_key: key, device_model: model });
+    await loadTask(res.task_id);
+    toast("采集清单已生成", "ok");
+    setView("verify");
+  } catch (error) {
+    toast(error.message, "err");
+  }
+}
+
+/* ------------------------------------------------------------------ 清单 */
+
+async function loadTasks() {
+  const data = await api.get("/api/tasks");
+  state.tasks = data.tasks || [];
+}
+
+function renderTasks() {
+  const container = $("#view-tasks");
+  if (!state.tasks.length) {
+    container.innerHTML = `
+      <p class="eyebrow">Step 2 · 任务清单</p>
+      <h1 class="page-title">还没有采集任务</h1>
+      <p class="page-sub">建一个任务，系统会按当地规则生成要拍的内容。</p>
+      <div class="empty">
+        ${icons.tick}
+        <div style="margin-top:6px">暂无任务</div>
+        <button class="btn primary" style="margin-top:16px" data-action="goto" data-nav="home">去建任务</button>
+      </div>`;
+    return;
+  }
+  const cards = state.tasks
+    .map((task) => {
+      const pct = task.required_total ? Math.round((task.captured / task.required_total) * 100) : 0;
+      const decided = task.decision_status;
+      const badge = decided === "pass"
+        ? `<span class="chip ok">可提交</span>`
+        : decided === "fail"
+        ? `<span class="chip danger">不一致</span>`
+        : decided === "review"
+        ? `<span class="chip warn">待补齐</span>`
+        : `<span class="chip">采集中</span>`;
+      return `<button class="task-card" data-action="open-task" data-id="${esc(task.id)}">
+        <div class="card">
+          <div class="task-title-row">
+            <div>
+              <div class="task-name">${esc(task.template_name)}</div>
+              <div class="task-meta">${esc(task.device_model || "未填型号")} · ${esc(relTime(task.created_at))}</div>
+            </div>
+            ${badge}
+          </div>
+          <div class="progress-wrap">
+            <div class="bar"><i style="width:${pct}%"></i></div>
+            <span class="progress-num">${task.captured}/${task.required_total}</span>
+          </div>
+        </div>
+      </button>`;
+    })
+    .join("");
+  container.innerHTML = `
+    <p class="eyebrow">Step 2 · 任务清单</p>
+    <h1 class="page-title">今天的核验任务</h1>
+    <p class="page-sub">按任务逐台采集，材料齐全后再提交官方审核。</p>
+    <div style="display:grid;gap:12px">${cards}</div>`;
+}
+
+async function loadTask(taskId) {
+  const data = await api.get(`/api/tasks/${taskId}`);
+  state.task = data;
+  const items = data.items || [];
+  const next = items.find((item) => item.required && !(data.captures || []).some((c) => c.item_key === item.item_key));
+  state.itemKey = (next && next.item_key) || (items[0] && items[0].item_key) || null;
+  return data;
+}
+
+/* ------------------------------------------------------------------ 拍摄页 */
+
+function teardownCamera() {
+  if (state.camera) {
+    state.camera.stop();
+    state.camera = null;
+  }
+}
+
+function renderCapture() {
+  const container = $("#view-capture");
+  if (!state.task) {
+    container.innerHTML = `
+      <div style="padding:80px 22px;text-align:center">
+        <div class="empty" style="border:0">
+          ${icons.scan}
+          <div style="margin-top:10px">先选择一个采集任务</div>
+          <button class="btn primary" style="margin-top:16px" data-action="goto" data-nav="tasks">去任务清单</button>
+        </div>
+      </div>`;
+    return;
+  }
+
+  const task = state.task;
+  const items = task.items || [];
+  const current = items.find((i) => i.item_key === state.itemKey) || items[0];
+  if (!current) return;
+  state.itemKey = current.item_key;
+  const mode = current.kind === "coframe" ? "coframe" : "single";
+
+  if (!cameraSupported() || !isSecure()) {
+    container.innerHTML = photoFallbackHtml(task, current);
+    return;
+  }
+
+  container.innerHTML = `
+    <div class="cam-shell">
+      <video class="cam-video" id="camVideo" playsinline muted autoplay></video>
+      <canvas class="cam-canvas" id="camCanvas"></canvas>
+      <div class="guide-frame" id="guideFrame"><i></i></div>
+
+      <div class="cam-top">
+        <button class="icon-btn" data-action="leave-capture" aria-label="关闭">${icons.close}</button>
+        <div class="cam-title">
+          <b>${esc(current.label)}</b>
+          <span>${esc(task.template_name)} · ${mode === "coframe" ? "同框模式" : "单码模式"}</span>
+        </div>
+        <button class="icon-btn" data-action="switch-item" aria-label="切换采集项">${icons.bolt}</button>
+      </div>
+
+      <div class="cam-hint" id="camHint">
+        <div class="hint-arrow" id="hintIcon">${icons.scan}</div>
+        <div class="hint-body">
+          <div class="hint-title" id="hintTitle">正在启动相机…</div>
+          <div class="hint-sub" id="hintSub">请允许浏览器访问摄像头</div>
+        </div>
+      </div>
+
+      <div class="meter-row">
+        <div class="meter" id="meterBright"><label>亮度</label><div class="val">–</div><div class="mini-bar"><i></i></div></div>
+        <div class="meter" id="meterGlare"><label>反光</label><div class="val">–</div><div class="mini-bar"><i></i></div></div>
+        <div class="meter" id="meterSharp"><label>清晰</label><div class="val">–</div><div class="mini-bar"><i></i></div></div>
+      </div>
+
+      <div class="cam-bottom">
+        <div class="cam-side">
+          <button class="cam-mini-btn" data-action="toggle-torch">${icons.sun} 补光</button>
+          <button class="cam-mini-btn" data-action="pick-item">${esc(items.length)} 项</button>
+        </div>
+        <button class="shutter" id="shutter" data-action="shoot" aria-label="拍摄"></button>
+        <div class="cam-side right">
+          <span class="small" id="scanState" style="opacity:.7">识别中…</span>
+          <button class="cam-mini-btn" data-action="leave-capture">完成</button>
+        </div>
+      </div>
+
+      <div class="cam-toast" id="camToast"></div>
+    </div>`;
+
+  requestAnimationFrame(() => startCamera(mode));
+}
+
+function photoFallbackHtml(task, item, reason = "") {
+  const why = (reason || (!isSecure()
+    ? "当前是 HTTP 页面，手机浏览器只在 HTTPS 下允许实时调用摄像头"
+    : "当前浏览器不支持实时摄像头画面")).replace(/[。.]$/, "");
+  const tip = isSecure()
+    ? "摄像头被拒绝后可在浏览器地址栏的权限设置里重新允许；上传的照片同样会做 SN 识别、质量评分与采集建议。"
+    : "想要实时引导（自动提示「靠近、避开反光、转正手机」），请通过 HTTPS 访问本页面；HTTP 下仍可用下方按钮上传照片完成诊断。";
+  return `
+    <div style="padding:24px 18px 40px">
+      <p class="eyebrow">拍照预检模式</p>
+      <h1 class="page-title">拍一张，立刻诊断</h1>
+      <p class="page-sub">
+        ${esc(why)}。用系统相机拍摄后上传，仍会得到 SN 识别、质量评分与采集建议。
+      </p>
+      <div class="card">
+        <div class="row between" style="margin-bottom:10px">
+          <span class="card-title">${esc(item.label)}</span>
+          <span class="chip">${esc(task.template_name)}</span>
+        </div>
+        <p class="small muted" style="margin:0 0 14px">${esc(item.hint || "")}</p>
+        <label class="btn primary wide" for="photoInput" style="cursor:pointer">
+          ${icons.scan} 打开相机拍摄
+        </label>
+        <input id="photoInput" type="file" accept="image/*" capture="environment" style="display:none" />
+        <div id="photoResult" style="margin-top:16px"></div>
+      </div>
+      <div class="card tight" style="margin-top:14px">
+        <p class="small muted" style="margin:0;line-height:1.7">
+          ${esc(tip)}
+        </p>
+      </div>
+      <button class="btn ghost wide" style="margin-top:14px" data-action="leave-capture">返回核验</button>
+    </div>`;
+}
+
+async function startCamera(mode) {
+  const video = $("#camVideo");
+  const canvas = $("#camCanvas");
+  if (!video || !canvas) return;
+  teardownCamera();
+  const camera = new GuidanceCamera({
+    video,
+    canvas,
+    onState: ({ hint, metrics, quiet }) => updateHint(hint, metrics, quiet),
+    onScan: (data) => {
+      const el = $("#scanState");
+      if (el) el.textContent = data.status === "ok" ? `已识别 ${data.detections.length} 段文字` : "扫描中…";
+    },
+    onError: (error) => toast(error.message, "err"),
+  });
+  camera.setMode(mode);
+  try {
+    await camera.start();
+    state.camera = camera;
+    const torchable = await camera.hasTorch();
+    if (!torchable) {
+      const btn = document.querySelector('[data-action="toggle-torch"]');
+      if (btn) btn.style.display = "none";
+    }
+  } catch (error) {
+    if (error instanceof CameraError) {
+      const container = $("#view-capture");
+      container.innerHTML = photoFallbackHtml(state.task, currentItem(), error.message);
+      toast(error.message, "err");
+    }
+  }
+}
+
+function currentItem() {
+  const items = (state.task && state.task.items) || [];
+  return items.find((i) => i.item_key === state.itemKey) || items[0] || { label: "", hint: "", item_key: "" };
+}
+
+const HINT_ICONS = { scan: icons.scan, sun: icons.sun, glare: icons.glare, hand: icons.hand, rotate: icons.rotate, check: icons.check, arrow: icons.arrow };
+
+function updateHint(hint, metrics, quiet) {
+  const box = $("#camHint");
+  if (!box) return;
+  box.className = `cam-hint ${hint.level === "ok" ? "ok" : hint.level === "bad" ? "bad" : "warn"}`;
+  const icon = $("#hintIcon");
+  if (icon && !quiet) {
+    icon.innerHTML = hint.arrow !== undefined ? arrowSvg(hint.arrow) : HINT_ICONS[hint.icon] || icons.scan;
+  }
+  $("#hintTitle").textContent = hint.title;
+  $("#hintSub").textContent = hint.sn ? `已读到 ${hint.sn}` : hint.sub;
+
+  const frame = $("#guideFrame");
+  if (frame) frame.classList.toggle("is-ready", !!hint.ready);
+  const shutter = $("#shutter");
+  if (shutter) shutter.classList.toggle("armed", !!hint.ready);
+
+  const setMeter = (id, value, max, badAt, warnAt) => {
+    const node = $(`#${id}`);
+    if (!node) return;
+    const pct = Math.max(4, Math.min(100, (value / max) * 100));
+    node.querySelector(".mini-bar > i").style.width = `${pct}%`;
+    node.querySelector(".val").textContent = id === "meterGlare" ? `${(value * 100).toFixed(1)}%` : Math.round(value);
+    node.classList.toggle("bad", id === "meterGlare" ? value > badAt : value < badAt);
+    node.classList.toggle("warn", id === "meterGlare" ? value > warnAt && value <= badAt : value < warnAt && value >= badAt);
+  };
+  setMeter("meterBright", metrics.brightness, 255, 46, 70);
+  setMeter("meterGlare", metrics.glare, 0.2, 0.075, 0.045);
+  setMeter("meterSharp", Math.min(metrics.sharpness, 400), 400, 18, 40);
+}
+
+async function shoot() {
+  if (!state.camera) return;
+  const toastEl = $("#camToast");
+  toastEl.textContent = "正在拍摄并识别…";
+  toastEl.classList.add("show");
+  state.camera.setScanning(false);
+  try {
+    const blob = await state.camera.captureBlob();
+    if (!blob) throw new Error("拍摄失败");
+    const item = currentItem();
+    const form = new FormData();
+    form.append("item_key", item.item_key);
+    form.append("mode", item.kind === "coframe" ? "coframe" : "single");
+    form.append("file", blob, "capture.jpg");
+    const data = await api.form(`/api/tasks/${state.task.task.id}/captures`, form);
+    state.lastCapture = data;
+    showResultSheet(data, item);
+  } catch (error) {
+    toast(error.message, "err");
+  } finally {
+    toastEl.classList.remove("show");
+    if (state.camera) state.camera.setScanning(true);
+  }
+}
+
+function showResultSheet(data, item) {
+  const result = data.result || {};
+  const quality = data.quality || {};
+  const verdict = quality.verdict || {};
+  const sn = result.predicted_sn;
+  const candidates = (result.candidates || []).slice(0, 3);
+  const candHtml = candidates.length
+    ? `<div class="cand-list">${candidates
+        .map((c) => `<div class="cand"><span>${esc(c.sn)}</span><em>模型分 ${Number(c.ocr_score).toFixed(3)}</em></div>`)
+        .join("")}</div>`
+    : "";
+
+  const body = `
+    <h3>${esc(item.label)}</h3>
+    <div class="row" style="gap:8px;flex-wrap:wrap">
+      <span class="chip ${verdict.level === "ok" ? "ok" : verdict.level === "bad" ? "danger" : "warn"}">
+        ${verdict.level === "ok" ? "影像可用" : verdict.level === "bad" ? "影像不可用" : "影像偏弱"}
+      </span>
+      <span class="chip mono">${result.orientation || 0}°</span>
+      <span class="chip">${result.elapsed_ms || 0} ms</span>
+    </div>
+    <div class="sn-read ${sn ? "" : "none"} ${verdict.level === "bad" ? "weak" : ""}">${sn ? esc(sn) : "未识别到 SN"}</div>
+    ${sn ? "" : `<p class="small muted" style="margin:0">可以重拍，或先保存让核验页提示补齐。</p>`}
+    ${candHtml}
+    ${
+      quality.facts && quality.facts.message
+        ? `<p class="small muted" style="margin:12px 0 0">${esc(quality.facts.message)}</p>`
+        : ""
+    }
+    <div class="sheet-actions">
+      <button class="btn ghost" data-action="retake">重拍</button>
+      <button class="btn primary" data-action="accept-capture">${sn ? "采用这张" : "仍然保存"}</button>
+    </div>`;
+  const sheet = openSheet(body);
+  sheet.querySelector('[data-action="retake"]').onclick = () => {
+    closeSheet();
+    if (state.camera) state.camera.setScanning(true);
+  };
+  sheet.querySelector('[data-action="accept-capture"]').onclick = async () => {
+    closeSheet();
+    await loadTask(state.task.task.id);
+    teardownCamera();
+    setView("verify");
+    toast(sn ? `已保存：${sn}` : "已保存，核验时会提示补齐", sn ? "ok" : "");
+  };
+}
+
+async function pickItemSheet() {
+  const items = (state.task && state.task.items) || [];
+  const body = `
+    <h3>切换采集项</h3>
+    <div style="display:grid;gap:8px">
+      ${items
+        .map(
+          (item) => `<button class="btn wide ${item.item_key === state.itemKey ? "primary" : "ghost"}"
+            data-item="${esc(item.item_key)}" style="justify-content:space-between">
+            <span>${esc(item.label)}</span>
+            <span class="small muted">${item.required ? "必拍" : "选拍"}</span>
+          </button>`
+        )
+        .join("")}
+    </div>`;
+  const sheet = openSheet(body);
+  sheet.querySelectorAll("[data-item]").forEach((btn) => {
+    btn.onclick = () => {
+      state.itemKey = btn.dataset.item;
+      closeSheet();
+      teardownCamera();
+      renderCapture();
+    };
+  });
+}
+
+/* ------------------------------------------------------------------ 核验页 */
+
+function renderVerify() {
+  const container = $("#view-verify");
+  if (!state.task) {
+    container.innerHTML = `
+      <p class="eyebrow">Step 4 · 信息核验</p>
+      <h1 class="page-title">还没有打开任务</h1>
+      <p class="page-sub">从任务清单里选一个任务，或先新建。</p>
+      <button class="btn primary wide" data-action="goto" data-nav="tasks">去任务清单</button>`;
+    return;
+  }
+
+  const { task, template, items, captures, decision, progress } = state.task;
+  const byItem = {};
+  (captures || []).forEach((cap) => {
+    (byItem[cap.item_key] = byItem[cap.item_key] || []).push(cap);
+  });
+
+  const itemRows = items
+    .map((item) => {
+      const caps = byItem[item.item_key] || [];
+      const latest = caps[caps.length - 1];
+      const res = latest && latest.result;
+      const level = res ? (res.status === "ok" ? "ok" : "warn") : caps.length ? "warn" : "pending";
+      const statusChip =
+        level === "ok"
+          ? `<span class="chip ok">${esc(res.predicted_sn)}</span>`
+          : level === "warn"
+          ? `<span class="chip warn">${res && res.status === "ok" ? esc(res.predicted_sn) : "需重拍"}</span>`
+          : `<span class="chip">待拍</span>`;
+      const thumb = latest
+        ? `<img src="${esc(latest.thumb_url)}" alt="" style="width:52px;height:52px;object-fit:cover;border-radius:10px;border:1px solid var(--line)" />`
+        : `<div style="width:52px;height:52px;border-radius:10px;border:1px dashed var(--line);display:grid;place-items:center;color:var(--muted)">${icons.scan}</div>`;
+      return `<button class="check" data-action="shoot-item" data-item="${esc(item.item_key)}"
+                style="width:100%;text-align:left;cursor:pointer;background:var(--surface)">
+        ${thumb}
+        <div class="body">
+          <div class="t">${esc(item.label)} ${item.required ? "" : '<span class="small muted">选拍</span>'}</div>
+          <div class="d">${esc(item.hint || "")}</div>
+        </div>
+        <div style="align-self:center">${statusChip}</div>
+      </button>`;
+    })
+    .join("");
+
+  const checks = (decision && decision.checks) || [];
+  const checkRows = checks
+    .map(
+      (check) => `<div class="check ${check.status}">
+        <div class="ic">${check.status === "pass" ? "✓" : check.status === "fail" ? "!" : "·"}</div>
+        <div class="body">
+          <div class="t">${esc(check.label)}</div>
+          <div class="d">${esc(check.detail)}</div>
+          ${check.next_action ? `<div class="act">→ ${esc(check.next_action)}</div>` : ""}
+        </div>
+      </div>`
+    )
+    .join("");
+
+  const summary = (decision && decision.summary) || { pass: 0, warn: 0, fail: 0 };
+  const verdict = decision
+    ? `<div class="verdict ${decision.status}">
+        <div class="label">当前预检结论</div>
+        <div class="head">${esc(decision.headline)}</div>
+        <div class="sub">通过 ${summary.pass || 0} · 待补 ${summary.warn || 0} · 失败 ${summary.fail || 0}</div>
+      </div>`
+    : "";
+
+  container.innerHTML = `
+    <p class="eyebrow">Step 4 · 信息核验</p>
+    <h1 class="page-title">${esc(task.template_name)}</h1>
+    <p class="page-sub">${esc(task.device_model || "未填型号")} · 已采 ${progress.done}/${progress.total}</p>
+    ${verdict}
+    <div class="card">
+      <div class="card-head"><span class="card-title">采集清单</span><span class="card-note">点任意一项去拍摄</span></div>
+      <div style="display:grid;gap:10px">${itemRows}</div>
+    </div>
+    <div class="card">
+      <div class="card-head"><span class="card-title">规则核验</span>
+        <button class="btn ghost" style="padding:7px 12px;font-size:12.5px" data-action="run-decide">重新核验</button>
+      </div>
+      <div class="check-list">${checkRows || '<p class="small muted" style="margin:0">还没有运行核验</p>'}</div>
+    </div>
+    <button class="btn primary wide" style="margin-top:14px" data-action="goto" data-nav="report">查看报告</button>`;
+}
+
+async function runDecide() {
+  if (!state.task) return;
+  try {
+    const decision = await api.post(`/api/tasks/${state.task.task.id}/decide`, {});
+    await loadTask(state.task.task.id);
+    renderVerify();
+    toast(decision.headline, decision.status === "pass" ? "ok" : decision.status === "fail" ? "err" : "");
+  } catch (error) {
+    toast(error.message, "err");
+  }
+}
+
+/* ------------------------------------------------------------------ 报告页 */
+
+function renderReport() {
+  const container = $("#view-report");
+  if (!state.task) {
+    container.innerHTML = `
+      <p class="eyebrow">Step 5 · 任务报告</p>
+      <h1 class="page-title">暂无报告</h1>
+      <p class="page-sub">完成采集后回到核验页运行核验，再生成报告。</p>
+      <button class="btn primary wide" data-action="goto" data-nav="tasks">去任务清单</button>`;
+    return;
+  }
+  const { task, captures, decision } = state.task;
+  const status = decision ? decision.status : "review";
+  const headline = decision ? decision.headline : "尚未核验";
+  const reasons = (decision && decision.reasons) || [];
+
+  const evidence = (captures || [])
+    .map(
+      (cap) => `<div class="evidence">
+        <img src="${esc(cap.thumb_url || cap.image_url)}" alt="" />
+        <span class="tag">${esc(cap.item_key)}</span>
+        <div class="cap"><span>${esc((state.task.items.find((i) => i.item_key === cap.item_key) || {}).label || cap.item_key)}</span>
+        <span class="mono">${cap.result && cap.result.predicted_sn ? esc(cap.result.predicted_sn) : "—"}</span></div>
+      </div>`
+    )
+    .join("");
+
+  const reasonHtml = reasons.length
+    ? `<div class="card">
+        <div class="card-head"><span class="card-title">需要处理的 ${reasons.length} 项</span></div>
+        <div style="display:grid;gap:10px">
+          ${reasons
+            .map(
+              (reason) => `<div class="check warn">
+                <div class="ic">!</div>
+                <div class="body">
+                  <div class="t">${esc(reason.label)}</div>
+                  <div class="d">${esc(reason.detail)}</div>
+                  ${reason.next_action ? `<div class="act">→ ${esc(reason.next_action)}</div>` : ""}
+                </div>
+              </div>`
+            )
+            .join("")}
+        </div>
+      </div>`
+    : "";
+
+  container.innerHTML = `
+    <p class="eyebrow">Step 5 · 任务报告</p>
+    <h1 class="page-title">核验结论</h1>
+    <p class="page-sub">${esc(task.template_name)} · ${
+      task.created_at ? new Date(task.created_at.replace(" ", "T")).toLocaleString("zh-CN", { hour12: false }) : ""
+    }</p>
+    <div class="verdict ${status}">
+      <div class="label">${status === "pass" ? "材料齐全" : status === "fail" ? "存在不一致" : "需补齐"}</div>
+      <div class="head">${esc(headline)}</div>
+      <div class="sub">${esc(task.device_model || "未填型号")}</div>
+    </div>
+    ${reasonHtml}
+    <div class="card">
+      <div class="card-head"><span class="card-title">证据照片（${(captures || []).length}）</span>
+        <span class="card-note">原始照片，未修改</span></div>
+      <div class="evidence-grid">${evidence || '<p class="small muted">还没有照片</p>'}</div>
+    </div>
+    <div class="card">
+      <div class="card-head"><span class="card-title">采集信息</span></div>
+      <dl class="kv">
+        <dt>任务编号</dt><dd>${esc(task.id)}</dd>
+        <dt>规则模板</dt><dd>${esc(task.template_key)}</dd>
+        <dt>识别引擎</dt><dd>PP-OCRv5 mobile</dd>
+        <dt>生成时间</dt><dd>${esc(relTime(task.updated_at))}</dd>
+      </dl>
+    </div>
+    <button class="btn primary wide" style="margin-top:14px" data-action="export">导出证据包（JSON）</button>
+    <p class="small muted" style="margin:14px 0 0;line-height:1.7">
+      本报告只用于材料完整性与一致性预检，<b>不代表官方核验结论</b>。
+      原始照片未经修改，所有识别与判定过程可追溯。
+    </p>`;
+}
+
+/* ------------------------------------------------------------------ 事件 */
+
+document.addEventListener("click", async (event) => {
+  const tab = event.target.closest(".tab");
+  if (tab) {
+    setView(tab.dataset.nav);
+    return;
+  }
+  const trigger = event.target.closest("[data-action]");
+  if (!trigger) return;
+  const action = trigger.dataset.action;
+
+  if (action === "goto") {
+    setView(trigger.dataset.nav);
+    return;
+  }
+  if (action === "pick-template") {
+    state.selectedTemplate = trigger.dataset.key;
+    renderHome();
+    return;
+  }
+  if (action === "create-task") {
+    await createTask();
+    return;
+  }
+  if (action === "open-task") {
+    try {
+      await loadTask(trigger.dataset.id);
+      setView("verify");
+    } catch (error) {
+      toast(error.message, "err");
+    }
+    return;
+  }
+  if (action === "shoot-item") {
+    state.itemKey = trigger.dataset.item;
+    setView("capture");
+    return;
+  }
+  if (action === "leave-capture") {
+    teardownCamera();
+    setView("verify");
+    return;
+  }
+  if (action === "switch-item" || action === "pick-item") {
+    pickItemSheet();
+    return;
+  }
+  if (action === "toggle-torch") {
+    if (!state.camera) return;
+    const on = await state.camera.toggleTorch();
+    trigger.classList.toggle("is-on", !!on);
+    return;
+  }
+  if (action === "shoot") {
+    await shoot();
+    return;
+  }
+  if (action === "run-decide") {
+    await runDecide();
+    return;
+  }
+  if (action === "export") {
+    if (!state.task) return;
+    window.open(`/api/tasks/${state.task.task.id}/export`, "_blank");
+    return;
+  }
+});
+
+document.addEventListener("change", async (event) => {
+  if (event.target.id !== "photoInput") return;
+  const file = event.target.files && event.target.files[0];
+  if (!file) return;
+  const holder = $("#photoResult");
+  holder.innerHTML = `<div class="row" style="gap:8px"><span class="spinner"></span><span class="small muted">上传并识别中…</span></div>`;
+  const form = new FormData();
+  form.append("item_key", state.itemKey);
+  form.append("mode", currentItem().kind === "coframe" ? "coframe" : "single");
+  form.append("file", file, "photo.jpg");
+  try {
+    const data = await api.form(`/api/tasks/${state.task.task.id}/captures`, form);
+    const sn = data.result.predicted_sn;
+    holder.innerHTML = `
+      <img src="${esc(data.thumb_url)}" style="width:100%;border-radius:12px;border:1px solid var(--line)" />
+      <div class="sn-read ${sn ? "" : "none"}" style="font-size:20px">${sn ? esc(sn) : "未识别到 SN"}</div>
+      <p class="small muted" style="margin:0">${esc((data.quality.facts || {}).message || "")}</p>
+      <button class="btn primary wide" style="margin-top:12px" data-action="goto" data-nav="verify">回到核验</button>`;
+  } catch (error) {
+    holder.innerHTML = `<p class="small" style="color:var(--danger)">${esc(error.message)}</p>`;
+  }
+});
+
+/* ------------------------------------------------------------------ 启动 */
+
+async function boot() {
+  refreshEngine();
+  setInterval(refreshEngine, 12000);
+  try {
+    const data = await api.get("/api/templates");
+    state.templates = data.templates || [];
+    state.selectedTemplate = state.templates[0] ? state.templates[0].key : null;
+  } catch (error) {
+    toast(error.message, "err");
+  }
+  try {
+    await loadTasks();
+  } catch {
+    state.tasks = [];
+  }
+  if (state.tasks.length && !state.task) {
+    try {
+      await loadTask(state.tasks[0].id);
+    } catch {
+      /* 忽略：首页仍可建任务 */
+    }
+  }
+  renderHome();
+  setView("home", { silent: true });
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && state.view === "capture") {
+    if (state.camera) state.camera.setScanning(false);
+  } else if (state.view === "capture" && state.camera) {
+    state.camera.setScanning(true);
+  }
+});
+
+boot();

@@ -1,0 +1,46 @@
+{
+  "python_version": "3.11.9 (tags/v3.11.9:de54cf5, Apr  2 2024, 10:12:12) [MSC v.1938 64 bit (AMD64)]",
+  "platform": "Windows-10-10.0.26200-SP0",
+  "processor": "AMD64 Family 25 Model 97 Stepping 2, AuthenticAMD",
+  "policy": {
+    "case_sensitive": true,
+    "remove_internal_spaces": false,
+    "remove_hyphens": false
+  },
+  "has_predict_fn": true,
+  "summary": {
+    "status": "ok",
+    "total": 8,
+    "exact_count": 0,
+    "accuracy_numerator": 0,
+    "accuracy_denominator": 8,
+    "accuracy": 0.0,
+    "run_errors": 0,
+    "missing_images": 0,
+    "cer_total_edit": 55,
+    "cer_total_true_chars": 64,
+    "cer_overall": 0.859375,
+    "dual_code": {
+      "mode": "single_frame",
+      "config": {
+        "min_support_frames": 2,
+        "min_consensus_ratio": 0.6,
+        "zero_weight_policy": "equal"
+      },
+      "dual_total": 4,
+      "recognition_success": 0,
+      "recognition_accuracy": 0.0,
+      "verification_decisions": {
+        "match": 0,
+        "mismatch": 0,
+        "review": 4
+      },
+      "verification_accepted": 0
+    },
+    "policy": {
+      "case_sensitive": true,
+      "remove_internal_spaces": false,
+      "remove_hyphens": false
+    }
+  }
+}

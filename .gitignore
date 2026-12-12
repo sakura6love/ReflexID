@@ -44,3 +44,16 @@ temp/
 
 # Dependency plan report
 dependency-plan.json
+
+# 产品运行期数据（原始照片、缩略图、SQLite）：本机演示产物，不入库
+data/
+
+# 标注备份与临时核查产物（体积大、可再生成）
+dataset/_backup_*/
+dataset/pilot_review/
+dataset/eval_device1/dir_diag/
+dataset/eval_device1/dir_corrected/
+dataset/eval_device1/run_*/
+dataset/eval_device1/dir_record/crops/
+dataset/eval_device1/**/inputs/
+dataset/thumbnails/dataset/eval_device1/thumbnails/

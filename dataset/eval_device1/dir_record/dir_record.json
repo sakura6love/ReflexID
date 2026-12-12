@@ -1,0 +1,1213 @@
+{
+  "summary": {
+    "note": "四方向候选/分数/选中/规则已存；任一方向命中=诊断上限，非系统准确率；selected 按规则独立于真值；分数非正确概率。",
+    "n": 21,
+    "selection_rule": "argmax(avg OCR score)",
+    "gap_threshold": 0.03,
+    "per_angle_exact_diagnostic": {
+      "0": 2,
+      "90": 11,
+      "180": 11,
+      "270": 0
+    },
+    "any_angle_exact_diagnostic_upper_bound": 14,
+    "selected_exact_system": 12,
+    "selected_matches_true_best": 12,
+    "needs_review_count": 15
+  },
+  "records": [
+    {
+      "sample_id": "device1_dual_01_prt",
+      "region_type": "printed",
+      "condition": "expose_for_printed",
+      "true_sn": "PF5VLFT4",
+      "angles": {
+        "0": {
+          "raw_text": "SN PFSTLFTA",
+          "predicted": "PFSTLFTA",
+          "status": "ok",
+          "score": 0.724,
+          "exact": false,
+          "edit_distance": 3,
+          "elapsed_ms": 1571,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_01_prt__000.png"
+        },
+        "90": {
+          "raw_text": "EE",
+          "predicted": "EE",
+          "status": "ok",
+          "score": 0.1773,
+          "exact": false,
+          "edit_distance": 8,
+          "elapsed_ms": 1322,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_01_prt__090.png"
+        },
+        "180": {
+          "raw_text": "N",
+          "predicted": "N",
+          "status": "ok",
+          "score": 0.1998,
+          "exact": false,
+          "edit_distance": 8,
+          "elapsed_ms": 1229,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_01_prt__180.png"
+        },
+        "270": {
+          "raw_text": "SNPFSWFTA",
+          "predicted": "SNPFSWFTA",
+          "status": "ok",
+          "score": 0.7766,
+          "exact": false,
+          "edit_distance": 6,
+          "elapsed_ms": 1303,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_01_prt__270.png"
+        }
+      },
+      "selection_rule": "argmax(avg OCR score; score!=correct-probability)",
+      "selected_angle": 270,
+      "score_gap": 0.0526,
+      "selected_exact": false,
+      "any_angle_exact_diag": false,
+      "true_exact_angles": [],
+      "needs_review": false
+    },
+    {
+      "sample_id": "device1_dual_01_eng",
+      "region_type": "engraved",
+      "condition": "expose_for_printed",
+      "true_sn": "PF5VLFT4",
+      "angles": {
+        "0": {
+          "raw_text": "ARLARSN",
+          "predicted": "ARLARSN",
+          "status": "ok",
+          "score": 0.1424,
+          "exact": false,
+          "edit_distance": 8,
+          "elapsed_ms": 1413,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_01_eng__000.png"
+        },
+        "90": {
+          "raw_text": "PF5VLFT4 | SN",
+          "predicted": "",
+          "status": "ambiguous",
+          "score": 0.9949,
+          "exact": false,
+          "edit_distance": 8,
+          "elapsed_ms": 1711,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_01_eng__090.png"
+        },
+        "180": {
+          "raw_text": "SN:PF5VLFT4",
+          "predicted": "PF5VLFT4",
+          "status": "ok",
+          "score": 0.9854,
+          "exact": true,
+          "edit_distance": 0,
+          "elapsed_ms": 1436,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_01_eng__180.png"
+        },
+        "270": {
+          "raw_text": "NS | ARLARR",
+          "predicted": "",
+          "status": "ambiguous",
+          "score": 0.5684,
+          "exact": false,
+          "edit_distance": 8,
+          "elapsed_ms": 1601,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_01_eng__270.png"
+        }
+      },
+      "selection_rule": "argmax(avg OCR score; score!=correct-probability)",
+      "selected_angle": 90,
+      "score_gap": 0.0095,
+      "selected_exact": false,
+      "any_angle_exact_diag": true,
+      "true_exact_angles": [
+        "180"
+      ],
+      "needs_review": true
+    },
+    {
+      "sample_id": "device1_dual_02_eng",
+      "region_type": "engraved",
+      "condition": "expose_for_printed",
+      "true_sn": "PF5VLFT4",
+      "angles": {
+        "0": {
+          "raw_text": "ARTTSR",
+          "predicted": "ARTTSR",
+          "status": "ok",
+          "score": 0.1315,
+          "exact": false,
+          "edit_distance": 8,
+          "elapsed_ms": 1541,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_02_eng__000.png"
+        },
+        "90": {
+          "raw_text": "SN:PF5VLFT4",
+          "predicted": "PF5VLFT4",
+          "status": "ok",
+          "score": 0.9765,
+          "exact": true,
+          "edit_distance": 0,
+          "elapsed_ms": 1626,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_02_eng__090.png"
+        },
+        "180": {
+          "raw_text": "SN:PF5VLFT4",
+          "predicted": "PF5VLFT4",
+          "status": "ok",
+          "score": 0.9795,
+          "exact": true,
+          "edit_distance": 0,
+          "elapsed_ms": 1553,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_02_eng__180.png"
+        },
+        "270": {
+          "raw_text": "NS | ARAR",
+          "predicted": "",
+          "status": "ambiguous",
+          "score": 0.538,
+          "exact": false,
+          "edit_distance": 8,
+          "elapsed_ms": 1777,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_02_eng__270.png"
+        }
+      },
+      "selection_rule": "argmax(avg OCR score; score!=correct-probability)",
+      "selected_angle": 180,
+      "score_gap": 0.003,
+      "selected_exact": true,
+      "any_angle_exact_diag": true,
+      "true_exact_angles": [
+        "90",
+        "180"
+      ],
+      "needs_review": true
+    },
+    {
+      "sample_id": "device1_dual_03_eng",
+      "region_type": "engraved",
+      "condition": "expose_for_printed",
+      "true_sn": "PF5VLFT4",
+      "angles": {
+        "0": {
+          "raw_text": "CRLARSSENE",
+          "predicted": "CRLARSSENE",
+          "status": "ok",
+          "score": 0.1399,
+          "exact": false,
+          "edit_distance": 10,
+          "elapsed_ms": 1658,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_03_eng__000.png"
+        },
+        "90": {
+          "raw_text": "PF5VLFT4 | SN",
+          "predicted": "",
+          "status": "ambiguous",
+          "score": 0.9936,
+          "exact": false,
+          "edit_distance": 8,
+          "elapsed_ms": 1766,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_03_eng__090.png"
+        },
+        "180": {
+          "raw_text": "SN:PF5VLFT4",
+          "predicted": "PF5VLFT4",
+          "status": "ok",
+          "score": 0.9771,
+          "exact": true,
+          "edit_distance": 0,
+          "elapsed_ms": 1567,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_03_eng__180.png"
+        },
+        "270": {
+          "raw_text": "NS | ARAR",
+          "predicted": "",
+          "status": "ambiguous",
+          "score": 0.574,
+          "exact": false,
+          "edit_distance": 8,
+          "elapsed_ms": 1764,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_03_eng__270.png"
+        }
+      },
+      "selection_rule": "argmax(avg OCR score; score!=correct-probability)",
+      "selected_angle": 90,
+      "score_gap": 0.0165,
+      "selected_exact": false,
+      "any_angle_exact_diag": true,
+      "true_exact_angles": [
+        "180"
+      ],
+      "needs_review": true
+    },
+    {
+      "sample_id": "device1_dual_04_prt",
+      "region_type": "printed",
+      "condition": "expose_for_printed",
+      "true_sn": "PF5VLFT4",
+      "angles": {
+        "0": {
+          "raw_text": "SN:PFSYLFTA",
+          "predicted": "PFSYLFTA",
+          "status": "ok",
+          "score": 0.8748,
+          "exact": false,
+          "edit_distance": 3,
+          "elapsed_ms": 1339,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_04_prt__000.png"
+        },
+        "90": {
+          "raw_text": "CESE",
+          "predicted": "CESE",
+          "status": "ok",
+          "score": 0.1623,
+          "exact": false,
+          "edit_distance": 8,
+          "elapsed_ms": 1384,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_04_prt__090.png"
+        },
+        "180": {
+          "raw_text": "CESE",
+          "predicted": "CESE",
+          "status": "ok",
+          "score": 0.14,
+          "exact": false,
+          "edit_distance": 8,
+          "elapsed_ms": 1307,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_04_prt__180.png"
+        },
+        "270": {
+          "raw_text": "CEASE",
+          "predicted": "CEASE",
+          "status": "ok",
+          "score": 0.1355,
+          "exact": false,
+          "edit_distance": 8,
+          "elapsed_ms": 1362,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_04_prt__270.png"
+        }
+      },
+      "selection_rule": "argmax(avg OCR score; score!=correct-probability)",
+      "selected_angle": 0,
+      "score_gap": 0.7125,
+      "selected_exact": false,
+      "any_angle_exact_diag": false,
+      "true_exact_angles": [],
+      "needs_review": false
+    },
+    {
+      "sample_id": "device1_dual_04_eng",
+      "region_type": "engraved",
+      "condition": "expose_for_printed",
+      "true_sn": "PF5VLFT4",
+      "angles": {
+        "0": {
+          "raw_text": "SALRRREN",
+          "predicted": "SALRRREN",
+          "status": "ok",
+          "score": 0.1368,
+          "exact": false,
+          "edit_distance": 8,
+          "elapsed_ms": 1321,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_04_eng__000.png"
+        },
+        "90": {
+          "raw_text": "SN:PF5VLFT4",
+          "predicted": "PF5VLFT4",
+          "status": "ok",
+          "score": 0.9724,
+          "exact": true,
+          "edit_distance": 0,
+          "elapsed_ms": 1277,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_04_eng__090.png"
+        },
+        "180": {
+          "raw_text": "SN:PF5VLFT4",
+          "predicted": "PF5VLFT4",
+          "status": "ok",
+          "score": 0.9764,
+          "exact": true,
+          "edit_distance": 0,
+          "elapsed_ms": 1283,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_04_eng__180.png"
+        },
+        "270": {
+          "raw_text": "NS | ARARR",
+          "predicted": "",
+          "status": "ambiguous",
+          "score": 0.5605,
+          "exact": false,
+          "edit_distance": 8,
+          "elapsed_ms": 1540,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_04_eng__270.png"
+        }
+      },
+      "selection_rule": "argmax(avg OCR score; score!=correct-probability)",
+      "selected_angle": 180,
+      "score_gap": 0.004,
+      "selected_exact": true,
+      "any_angle_exact_diag": true,
+      "true_exact_angles": [
+        "90",
+        "180"
+      ],
+      "needs_review": true
+    },
+    {
+      "sample_id": "device1_dual_05_prt",
+      "region_type": "printed",
+      "condition": "expose_for_printed",
+      "true_sn": "PF5VLFT4",
+      "angles": {
+        "0": {
+          "raw_text": "SNPFSILFR",
+          "predicted": "SNPFSILFR",
+          "status": "ok",
+          "score": 0.7778,
+          "exact": false,
+          "edit_distance": 6,
+          "elapsed_ms": 1458,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_05_prt__000.png"
+        },
+        "90": {
+          "raw_text": "EESE",
+          "predicted": "EESE",
+          "status": "ok",
+          "score": 0.17,
+          "exact": false,
+          "edit_distance": 8,
+          "elapsed_ms": 1477,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_05_prt__090.png"
+        },
+        "180": {
+          "raw_text": "NE",
+          "predicted": "NE",
+          "status": "ok",
+          "score": 0.1801,
+          "exact": false,
+          "edit_distance": 8,
+          "elapsed_ms": 1414,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_05_prt__180.png"
+        },
+        "270": {
+          "raw_text": "SN PFSLFT4",
+          "predicted": "PFSLFT4",
+          "status": "ok",
+          "score": 0.8026,
+          "exact": false,
+          "edit_distance": 2,
+          "elapsed_ms": 1466,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_05_prt__270.png"
+        }
+      },
+      "selection_rule": "argmax(avg OCR score; score!=correct-probability)",
+      "selected_angle": 270,
+      "score_gap": 0.0248,
+      "selected_exact": false,
+      "any_angle_exact_diag": false,
+      "true_exact_angles": [],
+      "needs_review": true
+    },
+    {
+      "sample_id": "device1_dual_05_eng",
+      "region_type": "engraved",
+      "condition": "expose_for_printed",
+      "true_sn": "PF5VLFT4",
+      "angles": {
+        "0": {
+          "raw_text": "AALRRENE",
+          "predicted": "AALRRENE",
+          "status": "ok",
+          "score": 0.1421,
+          "exact": false,
+          "edit_distance": 8,
+          "elapsed_ms": 1470,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_05_eng__000.png"
+        },
+        "90": {
+          "raw_text": "SN:PF5VLFT4",
+          "predicted": "PF5VLFT4",
+          "status": "ok",
+          "score": 0.9704,
+          "exact": true,
+          "edit_distance": 0,
+          "elapsed_ms": 1451,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_05_eng__090.png"
+        },
+        "180": {
+          "raw_text": "SN:PF5VLFT4",
+          "predicted": "PF5VLFT4",
+          "status": "ok",
+          "score": 0.9783,
+          "exact": true,
+          "edit_distance": 0,
+          "elapsed_ms": 1456,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_05_eng__180.png"
+        },
+        "270": {
+          "raw_text": "INS | ARAR",
+          "predicted": "",
+          "status": "ambiguous",
+          "score": 0.4854,
+          "exact": false,
+          "edit_distance": 8,
+          "elapsed_ms": 1686,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_05_eng__270.png"
+        }
+      },
+      "selection_rule": "argmax(avg OCR score; score!=correct-probability)",
+      "selected_angle": 180,
+      "score_gap": 0.0079,
+      "selected_exact": true,
+      "any_angle_exact_diag": true,
+      "true_exact_angles": [
+        "90",
+        "180"
+      ],
+      "needs_review": true
+    },
+    {
+      "sample_id": "device1_dual_06_eng",
+      "region_type": "engraved",
+      "condition": "expose_for_engraved",
+      "true_sn": "PF5VLFT4",
+      "angles": {
+        "0": {
+          "raw_text": "ALRSEN",
+          "predicted": "ALRSEN",
+          "status": "ok",
+          "score": 0.1295,
+          "exact": false,
+          "edit_distance": 8,
+          "elapsed_ms": 1183,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_06_eng__000.png"
+        },
+        "90": {
+          "raw_text": "SN:PF5VLFT4",
+          "predicted": "PF5VLFT4",
+          "status": "ok",
+          "score": 0.971,
+          "exact": true,
+          "edit_distance": 0,
+          "elapsed_ms": 1129,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_06_eng__090.png"
+        },
+        "180": {
+          "raw_text": "SN:PF5VLFT4",
+          "predicted": "PF5VLFT4",
+          "status": "ok",
+          "score": 0.9673,
+          "exact": true,
+          "edit_distance": 0,
+          "elapsed_ms": 1100,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_06_eng__180.png"
+        },
+        "270": {
+          "raw_text": "HNS | ARR",
+          "predicted": "",
+          "status": "ambiguous",
+          "score": 0.3733,
+          "exact": false,
+          "edit_distance": 8,
+          "elapsed_ms": 1397,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_06_eng__270.png"
+        }
+      },
+      "selection_rule": "argmax(avg OCR score; score!=correct-probability)",
+      "selected_angle": 90,
+      "score_gap": 0.0037,
+      "selected_exact": true,
+      "any_angle_exact_diag": true,
+      "true_exact_angles": [
+        "90",
+        "180"
+      ],
+      "needs_review": true
+    },
+    {
+      "sample_id": "device1_dual_07_eng",
+      "region_type": "engraved",
+      "condition": "expose_for_engraved",
+      "true_sn": "PF5VLFT4",
+      "angles": {
+        "0": {
+          "raw_text": "RRLRRRE",
+          "predicted": "RRLRRRE",
+          "status": "ok",
+          "score": 0.1501,
+          "exact": false,
+          "edit_distance": 8,
+          "elapsed_ms": 926,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_07_eng__000.png"
+        },
+        "90": {
+          "raw_text": "PF5VLFT4",
+          "predicted": "PF5VLFT4",
+          "status": "ok",
+          "score": 0.997,
+          "exact": true,
+          "edit_distance": 0,
+          "elapsed_ms": 933,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_07_eng__090.png"
+        },
+        "180": {
+          "raw_text": "PF5VLFT4",
+          "predicted": "PF5VLFT4",
+          "status": "ok",
+          "score": 0.9974,
+          "exact": true,
+          "edit_distance": 0,
+          "elapsed_ms": 895,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_07_eng__180.png"
+        },
+        "270": {
+          "raw_text": "CRRRR",
+          "predicted": "CRRRR",
+          "status": "ok",
+          "score": 0.1478,
+          "exact": false,
+          "edit_distance": 8,
+          "elapsed_ms": 905,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_07_eng__270.png"
+        }
+      },
+      "selection_rule": "argmax(avg OCR score; score!=correct-probability)",
+      "selected_angle": 180,
+      "score_gap": 0.0004,
+      "selected_exact": true,
+      "any_angle_exact_diag": true,
+      "true_exact_angles": [
+        "90",
+        "180"
+      ],
+      "needs_review": true
+    },
+    {
+      "sample_id": "device1_dual_08_eng",
+      "region_type": "engraved",
+      "condition": "expose_for_engraved",
+      "true_sn": "PF5VLFT4",
+      "angles": {
+        "0": {
+          "raw_text": "SRLR",
+          "predicted": "SRLR",
+          "status": "ok",
+          "score": 0.1272,
+          "exact": false,
+          "edit_distance": 7,
+          "elapsed_ms": 1080,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_08_eng__000.png"
+        },
+        "90": {
+          "raw_text": "PF5VLFT4",
+          "predicted": "PF5VLFT4",
+          "status": "ok",
+          "score": 0.995,
+          "exact": true,
+          "edit_distance": 0,
+          "elapsed_ms": 942,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_08_eng__090.png"
+        },
+        "180": {
+          "raw_text": "",
+          "predicted": "",
+          "status": "empty",
+          "score": 0.0,
+          "exact": false,
+          "edit_distance": 8,
+          "elapsed_ms": 667,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_08_eng__180.png"
+        },
+        "270": {
+          "raw_text": "ARRRRR",
+          "predicted": "ARRRRR",
+          "status": "ok",
+          "score": 0.139,
+          "exact": false,
+          "edit_distance": 8,
+          "elapsed_ms": 945,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_08_eng__270.png"
+        }
+      },
+      "selection_rule": "argmax(avg OCR score; score!=correct-probability)",
+      "selected_angle": 90,
+      "score_gap": 0.856,
+      "selected_exact": true,
+      "any_angle_exact_diag": true,
+      "true_exact_angles": [
+        "90"
+      ],
+      "needs_review": false
+    },
+    {
+      "sample_id": "device1_dual_09_eng",
+      "region_type": "engraved",
+      "condition": "expose_for_engraved",
+      "true_sn": "PF5VLFT4",
+      "angles": {
+        "0": {
+          "raw_text": "CALASE",
+          "predicted": "CALASE",
+          "status": "ok",
+          "score": 0.1463,
+          "exact": false,
+          "edit_distance": 7,
+          "elapsed_ms": 1183,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_09_eng__000.png"
+        },
+        "90": {
+          "raw_text": "SN:PF5VLFT4",
+          "predicted": "PF5VLFT4",
+          "status": "ok",
+          "score": 0.9793,
+          "exact": true,
+          "edit_distance": 0,
+          "elapsed_ms": 1116,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_09_eng__090.png"
+        },
+        "180": {
+          "raw_text": "SN:PF5VLFT4",
+          "predicted": "PF5VLFT4",
+          "status": "ok",
+          "score": 0.9797,
+          "exact": true,
+          "edit_distance": 0,
+          "elapsed_ms": 1179,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_09_eng__180.png"
+        },
+        "270": {
+          "raw_text": ":NS | CRR",
+          "predicted": "",
+          "status": "ambiguous",
+          "score": 0.479,
+          "exact": false,
+          "edit_distance": 8,
+          "elapsed_ms": 1390,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_09_eng__270.png"
+        }
+      },
+      "selection_rule": "argmax(avg OCR score; score!=correct-probability)",
+      "selected_angle": 180,
+      "score_gap": 0.0004,
+      "selected_exact": true,
+      "any_angle_exact_diag": true,
+      "true_exact_angles": [
+        "90",
+        "180"
+      ],
+      "needs_review": true
+    },
+    {
+      "sample_id": "device1_dual_10_eng",
+      "region_type": "engraved",
+      "condition": "expose_for_engraved",
+      "true_sn": "PF5VLFT4",
+      "angles": {
+        "0": {
+          "raw_text": "RRLRRR",
+          "predicted": "RRLRRR",
+          "status": "ok",
+          "score": 0.1393,
+          "exact": false,
+          "edit_distance": 7,
+          "elapsed_ms": 609,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_10_eng__000.png"
+        },
+        "90": {
+          "raw_text": "PF5VLFT4",
+          "predicted": "PF5VLFT4",
+          "status": "ok",
+          "score": 0.9937,
+          "exact": true,
+          "edit_distance": 0,
+          "elapsed_ms": 585,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_10_eng__090.png"
+        },
+        "180": {
+          "raw_text": "PF5VLFT4",
+          "predicted": "PF5VLFT4",
+          "status": "ok",
+          "score": 0.9951,
+          "exact": true,
+          "edit_distance": 0,
+          "elapsed_ms": 637,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_10_eng__180.png"
+        },
+        "270": {
+          "raw_text": "ARLRRR",
+          "predicted": "ARLRRR",
+          "status": "ok",
+          "score": 0.1421,
+          "exact": false,
+          "edit_distance": 7,
+          "elapsed_ms": 673,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_10_eng__270.png"
+        }
+      },
+      "selection_rule": "argmax(avg OCR score; score!=correct-probability)",
+      "selected_angle": 180,
+      "score_gap": 0.0014,
+      "selected_exact": true,
+      "any_angle_exact_diag": true,
+      "true_exact_angles": [
+        "90",
+        "180"
+      ],
+      "needs_review": true
+    },
+    {
+      "sample_id": "device1_dual_11_prt",
+      "region_type": "printed",
+      "condition": "auto",
+      "true_sn": "PF5VLFT4",
+      "angles": {
+        "0": {
+          "raw_text": "PF5VLFT4",
+          "predicted": "PF5VLFT4",
+          "status": "ok",
+          "score": 0.9743,
+          "exact": true,
+          "edit_distance": 0,
+          "elapsed_ms": 905,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_11_prt__000.png"
+        },
+        "90": {
+          "raw_text": "PF5VLFT4",
+          "predicted": "PF5VLFT4",
+          "status": "ok",
+          "score": 0.9731,
+          "exact": true,
+          "edit_distance": 0,
+          "elapsed_ms": 939,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_11_prt__090.png"
+        },
+        "180": {
+          "raw_text": "AERRE",
+          "predicted": "AERRE",
+          "status": "ok",
+          "score": 0.1591,
+          "exact": false,
+          "edit_distance": 8,
+          "elapsed_ms": 876,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_11_prt__180.png"
+        },
+        "270": {
+          "raw_text": "AERRE",
+          "predicted": "AERRE",
+          "status": "ok",
+          "score": 0.1526,
+          "exact": false,
+          "edit_distance": 8,
+          "elapsed_ms": 894,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_11_prt__270.png"
+        }
+      },
+      "selection_rule": "argmax(avg OCR score; score!=correct-probability)",
+      "selected_angle": 0,
+      "score_gap": 0.0012,
+      "selected_exact": true,
+      "any_angle_exact_diag": true,
+      "true_exact_angles": [
+        "0",
+        "90"
+      ],
+      "needs_review": true
+    },
+    {
+      "sample_id": "device1_dual_11_eng",
+      "region_type": "engraved",
+      "condition": "auto",
+      "true_sn": "PF5VLFT4",
+      "angles": {
+        "0": {
+          "raw_text": "ARLRRRE",
+          "predicted": "ARLRRRE",
+          "status": "ok",
+          "score": 0.1426,
+          "exact": false,
+          "edit_distance": 8,
+          "elapsed_ms": 947,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_11_eng__000.png"
+        },
+        "90": {
+          "raw_text": "PF5VLFT4",
+          "predicted": "PF5VLFT4",
+          "status": "ok",
+          "score": 0.9949,
+          "exact": true,
+          "edit_distance": 0,
+          "elapsed_ms": 932,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_11_eng__090.png"
+        },
+        "180": {
+          "raw_text": "PF5VLFT4",
+          "predicted": "PF5VLFT4",
+          "status": "ok",
+          "score": 0.997,
+          "exact": true,
+          "edit_distance": 0,
+          "elapsed_ms": 912,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_11_eng__180.png"
+        },
+        "270": {
+          "raw_text": "ARAR",
+          "predicted": "ARAR",
+          "status": "ok",
+          "score": 0.1386,
+          "exact": false,
+          "edit_distance": 8,
+          "elapsed_ms": 924,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_11_eng__270.png"
+        }
+      },
+      "selection_rule": "argmax(avg OCR score; score!=correct-probability)",
+      "selected_angle": 180,
+      "score_gap": 0.0021,
+      "selected_exact": true,
+      "any_angle_exact_diag": true,
+      "true_exact_angles": [
+        "90",
+        "180"
+      ],
+      "needs_review": true
+    },
+    {
+      "sample_id": "device1_dual_12_prt",
+      "region_type": "printed",
+      "condition": "auto",
+      "true_sn": "PF5VLFT4",
+      "angles": {
+        "0": {
+          "raw_text": "SN:PF5VLFT4",
+          "predicted": "PF5VLFT4",
+          "status": "ok",
+          "score": 0.9203,
+          "exact": true,
+          "edit_distance": 0,
+          "elapsed_ms": 1180,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_12_prt__000.png"
+        },
+        "90": {
+          "raw_text": "SN:PF5VLFT4",
+          "predicted": "PF5VLFT4",
+          "status": "ok",
+          "score": 0.9089,
+          "exact": true,
+          "edit_distance": 0,
+          "elapsed_ms": 1235,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_12_prt__090.png"
+        },
+        "180": {
+          "raw_text": "ARE",
+          "predicted": "ARE",
+          "status": "ok",
+          "score": 0.1246,
+          "exact": false,
+          "edit_distance": 8,
+          "elapsed_ms": 1080,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_12_prt__180.png"
+        },
+        "270": {
+          "raw_text": "AARRE",
+          "predicted": "AARRE",
+          "status": "ok",
+          "score": 0.1236,
+          "exact": false,
+          "edit_distance": 8,
+          "elapsed_ms": 1159,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_12_prt__270.png"
+        }
+      },
+      "selection_rule": "argmax(avg OCR score; score!=correct-probability)",
+      "selected_angle": 0,
+      "score_gap": 0.0114,
+      "selected_exact": true,
+      "any_angle_exact_diag": true,
+      "true_exact_angles": [
+        "0",
+        "90"
+      ],
+      "needs_review": true
+    },
+    {
+      "sample_id": "device1_dual_12_eng",
+      "region_type": "engraved",
+      "condition": "auto",
+      "true_sn": "PF5VLFT4",
+      "angles": {
+        "0": {
+          "raw_text": "ARLARRNE R",
+          "predicted": "ARLARRNE R",
+          "status": "ok",
+          "score": 0.1577,
+          "exact": false,
+          "edit_distance": 10,
+          "elapsed_ms": 1439,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_12_eng__000.png"
+        },
+        "90": {
+          "raw_text": "：PF5VLFT4 | SN:",
+          "predicted": "",
+          "status": "ambiguous",
+          "score": 0.9144,
+          "exact": false,
+          "edit_distance": 8,
+          "elapsed_ms": 1725,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_12_eng__090.png"
+        },
+        "180": {
+          "raw_text": "SN:PF5VLFT4",
+          "predicted": "PF5VLFT4",
+          "status": "ok",
+          "score": 0.9793,
+          "exact": true,
+          "edit_distance": 0,
+          "elapsed_ms": 1410,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_12_eng__180.png"
+        },
+        "270": {
+          "raw_text": "NS | ARRRR",
+          "predicted": "",
+          "status": "ambiguous",
+          "score": 0.5603,
+          "exact": false,
+          "edit_distance": 8,
+          "elapsed_ms": 1637,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_dual_12_eng__270.png"
+        }
+      },
+      "selection_rule": "argmax(avg OCR score; score!=correct-probability)",
+      "selected_angle": 180,
+      "score_gap": 0.0649,
+      "selected_exact": true,
+      "any_angle_exact_diag": true,
+      "true_exact_angles": [
+        "180"
+      ],
+      "needs_review": false
+    },
+    {
+      "sample_id": "device1_engraved_02_eng",
+      "region_type": "engraved",
+      "condition": "normal",
+      "true_sn": "PF5VLFT4",
+      "angles": {
+        "0": {
+          "raw_text": "PF5VLE74",
+          "predicted": "PF5VLE74",
+          "status": "ok",
+          "score": 0.9018,
+          "exact": false,
+          "edit_distance": 2,
+          "elapsed_ms": 687,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_engraved_02_eng__000.png"
+        },
+        "90": {
+          "raw_text": "",
+          "predicted": "",
+          "status": "empty",
+          "score": 0.0,
+          "exact": false,
+          "edit_distance": 8,
+          "elapsed_ms": 428,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_engraved_02_eng__090.png"
+        },
+        "180": {
+          "raw_text": "S6",
+          "predicted": "S6",
+          "status": "ok",
+          "score": 0.2027,
+          "exact": false,
+          "edit_distance": 8,
+          "elapsed_ms": 651,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_engraved_02_eng__180.png"
+        },
+        "270": {
+          "raw_text": "NSC",
+          "predicted": "NSC",
+          "status": "ok",
+          "score": 0.52,
+          "exact": false,
+          "edit_distance": 8,
+          "elapsed_ms": 716,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_engraved_02_eng__270.png"
+        }
+      },
+      "selection_rule": "argmax(avg OCR score; score!=correct-probability)",
+      "selected_angle": 0,
+      "score_gap": 0.3818,
+      "selected_exact": false,
+      "any_angle_exact_diag": false,
+      "true_exact_angles": [],
+      "needs_review": false
+    },
+    {
+      "sample_id": "device1_engraved_08_eng",
+      "region_type": "engraved",
+      "condition": "strong_light",
+      "true_sn": "PF5VLFT4",
+      "angles": {
+        "0": {
+          "raw_text": "",
+          "predicted": "",
+          "status": "empty",
+          "score": 0.0,
+          "exact": false,
+          "edit_distance": 8,
+          "elapsed_ms": 409,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_engraved_08_eng__000.png"
+        },
+        "90": {
+          "raw_text": "",
+          "predicted": "",
+          "status": "empty",
+          "score": 0.0,
+          "exact": false,
+          "edit_distance": 8,
+          "elapsed_ms": 453,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_engraved_08_eng__090.png"
+        },
+        "180": {
+          "raw_text": "",
+          "predicted": "",
+          "status": "empty",
+          "score": 0.0,
+          "exact": false,
+          "edit_distance": 8,
+          "elapsed_ms": 416,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_engraved_08_eng__180.png"
+        },
+        "270": {
+          "raw_text": "",
+          "predicted": "",
+          "status": "empty",
+          "score": 0.0,
+          "exact": false,
+          "edit_distance": 8,
+          "elapsed_ms": 439,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_engraved_08_eng__270.png"
+        }
+      },
+      "selection_rule": "argmax(avg OCR score; score!=correct-probability)",
+      "selected_angle": 0,
+      "score_gap": 0.0,
+      "selected_exact": false,
+      "any_angle_exact_diag": false,
+      "true_exact_angles": [],
+      "needs_review": true
+    },
+    {
+      "sample_id": "device1_engraved_17_eng",
+      "region_type": "engraved",
+      "condition": "normal",
+      "true_sn": "PF5VLFT4",
+      "angles": {
+        "0": {
+          "raw_text": "",
+          "predicted": "",
+          "status": "empty",
+          "score": 0.0,
+          "exact": false,
+          "edit_distance": 8,
+          "elapsed_ms": 308,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_engraved_17_eng__000.png"
+        },
+        "90": {
+          "raw_text": "",
+          "predicted": "",
+          "status": "empty",
+          "score": 0.0,
+          "exact": false,
+          "edit_distance": 8,
+          "elapsed_ms": 276,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_engraved_17_eng__090.png"
+        },
+        "180": {
+          "raw_text": "",
+          "predicted": "",
+          "status": "empty",
+          "score": 0.0,
+          "exact": false,
+          "edit_distance": 8,
+          "elapsed_ms": 298,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_engraved_17_eng__180.png"
+        },
+        "270": {
+          "raw_text": "",
+          "predicted": "",
+          "status": "empty",
+          "score": 0.0,
+          "exact": false,
+          "edit_distance": 8,
+          "elapsed_ms": 263,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_engraved_17_eng__270.png"
+        }
+      },
+      "selection_rule": "argmax(avg OCR score; score!=correct-probability)",
+      "selected_angle": 0,
+      "score_gap": 0.0,
+      "selected_exact": false,
+      "any_angle_exact_diag": false,
+      "true_exact_angles": [],
+      "needs_review": true
+    },
+    {
+      "sample_id": "device1_engraved_23_eng",
+      "region_type": "engraved",
+      "condition": "normal",
+      "true_sn": "PF5VLFT4",
+      "angles": {
+        "0": {
+          "raw_text": "PSLE4",
+          "predicted": "PSLE4",
+          "status": "ok",
+          "score": 0.3803,
+          "exact": false,
+          "edit_distance": 5,
+          "elapsed_ms": 781,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_engraved_23_eng__000.png"
+        },
+        "90": {
+          "raw_text": "",
+          "predicted": "",
+          "status": "empty",
+          "score": 0.0,
+          "exact": false,
+          "edit_distance": 8,
+          "elapsed_ms": 528,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_engraved_23_eng__090.png"
+        },
+        "180": {
+          "raw_text": "园",
+          "predicted": "园",
+          "status": "ok",
+          "score": 0.0815,
+          "exact": false,
+          "edit_distance": 8,
+          "elapsed_ms": 789,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_engraved_23_eng__180.png"
+        },
+        "270": {
+          "raw_text": "ROAGN",
+          "predicted": "ROAGN",
+          "status": "ok",
+          "score": 0.2048,
+          "exact": false,
+          "edit_distance": 8,
+          "elapsed_ms": 796,
+          "crop": "dataset\\eval_device1\\dir_record\\crops\\device1_engraved_23_eng__270.png"
+        }
+      },
+      "selection_rule": "argmax(avg OCR score; score!=correct-probability)",
+      "selected_angle": 0,
+      "score_gap": 0.1755,
+      "selected_exact": false,
+      "any_angle_exact_diag": false,
+      "true_exact_angles": [],
+      "needs_review": false
+    }
+  ]
+}

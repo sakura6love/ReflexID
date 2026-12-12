@@ -18,6 +18,7 @@ from typing import Any
 
 from .ocr_engine import OCREngine, OCRResult
 from .quality import load_image, validate_region
+from .sn_parse import strip_label_prefix
 
 
 @dataclass
@@ -126,8 +127,9 @@ def extract_sn_from_region(
     unique_texts = list(dict.fromkeys(texts))  # 保序去重
 
     if len(unique_texts) == 1:
+        stripped, _ = strip_label_prefix(unique_texts[0])
         return SNExtractionResult(
-            predicted_sn=unique_texts[0],
+            predicted_sn=stripped,
             candidates=candidates,
             status="ok",
             raw_texts=ocr_result.raw_texts,

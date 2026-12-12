@@ -1,0 +1,26 @@
+{
+  "note": "三台 distinct physical devices（各 true_sn 不同、跨设备无重复图片）；当前无训练任务，不强行划训练集；拍摄会话未知保持 unknown，不凭文件编号拼连拍。",
+  "devices": {
+    "device1": {
+      "split": "dev",
+      "true_sn": [
+        "PF5VLFT4"
+      ],
+      "photos": 59
+    },
+    "device2": {
+      "split": "dev_val",
+      "true_sn": [
+        "5CD5288L4K"
+      ],
+      "photos": 29
+    },
+    "device3": {
+      "split": "test_holdout",
+      "true_sn": [
+        "PF4PZ5W5"
+      ],
+      "photos": 33
+    }
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "generated": "2026-12-13 03:28:41",
+  "device": "device1",
+  "git_commit": "e950def",
+  "model": {
+    "det": "PP-OCRv5_server_det",
+    "rec": "PP-OCRv5_server_rec",
+    "device": "cpu",
+    "enable_mkldnn": false
+  },
+  "parse_rule": "strip_label_prefix: 剥离明确分隔的 SN:/S/N:/SERIAL NO: 前缀；保留 raw_text，不替换易混淆字符",
+  "branches": [
+    "original",
+    "clahe",
+    "gradient"
+  ],
+  "counts": {
+    "regions": 21,
+    "photos": 16,
+    "printed": 5,
+    "engraved": 16,
+    "dual_tasks": 12,
+    "hard_samples": 0
+  },
+  "progress_check": {
+    "total_regions": 166,
+    "confirmed": 21,
+    "unreadable_hard": 7,
+    "pending": 138,
+    "note": "138 待确认 ≠ 145 全部剩余；145 = 7 看不清 + 138 待确认。"
+  },
+  "excluded_count": 145
+}

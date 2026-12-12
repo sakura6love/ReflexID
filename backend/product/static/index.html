@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no" />
+<meta name="theme-color" content="#0b1220" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<title>视证通 ReflexID · 国补设备核验</title>
+<link rel="icon" href="/static/img/logo.svg" type="image/svg+xml" />
+<link rel="stylesheet" href="/static/css/app.css" />
+</head>
+<body>
+<div class="app" id="app">
+
+  <header class="topbar" id="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M8.5 12.2l2.3 2.3 4.7-4.9" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </span>
+      <span class="brand-text">
+        <strong>视证通</strong><em>ReflexID</em>
+      </span>
+    </div>
+    <div class="topbar-right">
+      <span class="engine-pill" id="enginePill" title="推理引擎状态">
+        <i class="dot"></i><span id="engineText">引擎检测中</span>
+      </span>
+    </div>
+  </header>
+
+  <main class="stage" id="stage">
+    <section class="view" id="view-home" data-view="home"></section>
+    <section class="view" id="view-tasks" data-view="tasks"></section>
+    <section class="view" id="view-capture" data-view="capture"></section>
+    <section class="view" id="view-verify" data-view="verify"></section>
+    <section class="view" id="view-report" data-view="report"></section>
+  </main>
+
+  <nav class="tabbar" id="tabbar" role="tablist">
+    <button class="tab" data-nav="home" role="tab">
+      <svg viewBox="0 0 24 24" fill="none"><path d="M12 3.6l7.4 6.1V20a1 1 0 0 1-1 1h-4.1v-5.2h-4.6V21H5.6a1 1 0 0 1-1-1V9.7L12 3.6z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+      <span>建任务</span>
+    </button>
+    <button class="tab" data-nav="tasks" role="tab">
+      <svg viewBox="0 0 24 24" fill="none"><path d="M7 6h10M7 12h10M7 18h6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="4.4" cy="6" r="1" fill="currentColor"/><circle cx="4.4" cy="12" r="1" fill="currentColor"/><circle cx="4.4" cy="18" r="1" fill="currentColor"/></svg>
+      <span>清单</span>
+    </button>
+    <button class="tab tab-cam" data-nav="capture" role="tab">
+      <span class="cam-ring">
+        <svg viewBox="0 0 24 24" fill="none"><path d="M4 9.2A2.2 2.2 0 0 1 6.2 7h1.3l1.1-1.8h6.8L16.5 7h1.3A2.2 2.2 0 0 1 20 9.2v7.6A2.2 2.2 0 0 1 17.8 19H6.2A2.2 2.2 0 0 1 4 16.8V9.2z" stroke="currentColor" stroke-width="1.6"/><circle cx="12" cy="12.9" r="3.1" stroke="currentColor" stroke-width="1.6"/></svg>
+      </span>
+      <span>拍摄</span>
+    </button>
+    <button class="tab" data-nav="verify" role="tab">
+      <svg viewBox="0 0 24 24" fill="none"><path d="M12 3l7 3v6c0 4.3-2.9 7.3-7 9-4.1-1.7-7-4.7-7-9V6l7-3z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M8.8 12.3l2.2 2.2 4.2-4.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      <span>核验</span>
+    </button>
+    <button class="tab" data-nav="report" role="tab">
+      <svg viewBox="0 0 24 24" fill="none"><path d="M8 3.8h8a2 2 0 0 1 2 2v12.4a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5.8a2 2 0 0 1 2-2z" stroke="currentColor" stroke-width="1.6"/><path d="M9.2 9h5.6M9.2 12.6h5.6M9.2 16.2h3.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+      <span>报告</span>
+    </button>
+  </nav>
+
+  <div class="toast-layer" id="toastLayer" aria-live="polite"></div>
+  <div class="sheet-layer" id="sheetLayer" hidden></div>
+</div>
+<script type="module" src="/static/js/app.js"></script>
+</body>
+</html>
