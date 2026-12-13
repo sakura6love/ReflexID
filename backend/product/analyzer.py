@@ -127,13 +127,14 @@ def candidates_from_detections(detections: list[dict], width: int, height: int) 
             }
         )
 
-    # 合并同一 SN 的多行重复，保留分值最高的一次
-    best: dict[str, dict] = {}
-    for item in out:
-        prev = best.get(item["sn"])
-        if prev is None or (item["heuristic"], item["ocr_score"]) > (prev["heuristic"], prev["ocr_score"]):
-            best[item["sn"]] = item
-    return sorted(best.values(), key=lambda d: (d["heuristic"], d["ocr_score"]), reverse=True)
+    # 仅合并「同一 SN 且空间重叠」的重复；保留相同 SN 在不同物理位置的检测结果。
+    ranked = sorted(out, key=lambda d: (d["heuristic"], d["ocr_score"]), reverse=True)
+    kept: list[dict] = []
+    for item in ranked:
+        dup = any(k["sn"] == item["sn"] and _near(k["bbox"], item["bbox"]) for k in kept)
+        if not dup:
+            kept.append(item)
+    return kept
 
 
 def _angle_bucket(angle: float) -> str:
@@ -195,22 +196,27 @@ def interpret(
         facts["issues"].append("too_small")
 
     if mode == "coframe":
-        # 同框要求两个不同 SN 位于画面不同位置
-        distinct: list[dict] = []
-        for cand in candidates:
-            if all(c["sn"] != cand["sn"] and _far(c["bbox"], cand["bbox"]) for c in distinct):
-                distinct.append(cand)
-        if len(distinct) >= 2:
-            facts["both_found"] = True
+        # 同框：只判断「候选是否分布在两处不同物理位置」，不要求两个不同字符串，
+        # 也不在此推断对象身份（包装/机身）——那需要人工确认。
+        regions = _spread_regions(candidates)
+        facts["coframe_candidates"] = {
+            "present": len(regions) >= 2,
+            "count": len(regions),
+            "regions": regions[:3],
+        }
+        facts["both_found"] = len(regions) >= 2  # 仅“候选位置存在”，不代表双码已确认
+        if len(regions) >= 2:
             facts["found"] = [
-                {"sn": c["sn"], "bbox": c["bbox"], "ocr_score": c["ocr_score"], "char_h": c["char_h"]}
-                for c in distinct[:2]
+                {"sn": r["sn"], "bbox": r["bbox"], "ocr_score": r["ocr_score"], "char_h": r["char_h"]}
+                for r in regions[:2]
             ]
         else:
             facts["issues"].append("need_both")
 
     if facts["both_found"]:
-        facts["message"] = "两处 SN 都在画面内，可以拍了"
+        facts["message"] = "检测到两处候选，请在确认页人工核对对象身份"
+    elif "need_both" in facts["issues"]:
+        facts["message"] = "只检测到一处候选，请后退让包装与机身同时入镜"
     elif "too_small" in facts["issues"]:
         facts["message"] = "字符太小，向标签靠近一些"
     elif "off_center" in facts["issues"]:
@@ -222,7 +228,28 @@ def interpret(
     return facts
 
 
-def _far(a: list[float], b: list[float]) -> bool:
+def _near(a: list[float], b: list[float], thr: float = 0.08) -> bool:
+    """两个归一化包围盒中心几乎重合（同一处文字的重复检测）。"""
     acx, acy = (a[0] + a[2]) / 2, (a[1] + a[3]) / 2
     bcx, bcy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
-    return abs(acx - bcx) > 0.2 or abs(acy - bcy) > 0.2
+    return abs(acx - bcx) < thr and abs(acy - bcy) < thr
+
+
+def _spread_regions(candidates: list[dict], thr: float = 0.15) -> list[dict]:
+    """按物理位置把候选聚类，返回每处代表（分最高者）。
+
+    同一标签上的多个编号位置接近，会落入同一簇 —— 因此不会被当成「两处」。
+    返回的是候选 dict（含 sn / bbox / ocr_score / char_h），不含对象身份。
+    """
+    clusters: list[dict] = []
+    for cand in sorted(candidates, key=lambda d: (d["heuristic"], d["ocr_score"]), reverse=True):
+        cx = (cand["bbox"][0] + cand["bbox"][2]) / 2
+        cy = (cand["bbox"][1] + cand["bbox"][3]) / 2
+        placed = False
+        for cl in clusters:
+            if abs(cl["cx"] - cx) < thr and abs(cl["cy"] - cy) < thr:
+                placed = True
+                break
+        if not placed:
+            clusters.append({"cx": cx, "cy": cy, "rep": cand})
+    return [dict(cl["rep"]) for cl in clusters]

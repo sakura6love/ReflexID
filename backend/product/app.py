@@ -24,13 +24,14 @@ import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
 from . import db
 from .analyzer import candidates_from_detections, interpret
+from .asset_version import DEFAULT_VERSION, inject_asset_version, resolve_deploy_version
 from .decide import decide, persist
 from .imaging import (
     ImageRejected,
@@ -53,7 +54,13 @@ THUMB_DIR.mkdir(parents=True, exist_ok=True)
 
 MAX_UPLOAD_BYTES = 12 * 1024 * 1024
 SCAN_MAX_SIDE = 900
-UI_VERSION = "1.0.0"
+UI_VERSION = DEFAULT_VERSION
+
+
+def _deploy_version() -> str:
+    """当前部署版本：环境变量 REFLEXID_DEPLOY_VERSION 优先，回退内置常量。"""
+    return resolve_deploy_version(os.environ)
+
 
 _scan_lock = asyncio.Lock()
 
@@ -71,7 +78,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="视证通 ReflexID", version=UI_VERSION, lifespan=lifespan)
+app = FastAPI(title="视证通 ReflexID", version=_deploy_version(), lifespan=lifespan)
 
 if STATIC_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
@@ -93,12 +100,14 @@ def index():
     page = STATIC_DIR / "index.html"
     if not page.exists():
         raise HTTPException(status_code=500, detail="前端资源缺失")
-    return FileResponse(page)
+    html = page.read_text(encoding="utf-8")
+    # 为 CSS/JS 引用注入部署版本参数，破除手机端旧缓存；与 /api/health.version 同源。
+    return HTMLResponse(inject_asset_version(html, _deploy_version()))
 
 
 @app.get("/api/health")
 def health():
-    return {"status": "alive", "version": UI_VERSION, "time": db.now_iso()}
+    return {"status": "alive", "version": _deploy_version(), "time": db.now_iso()}
 
 
 @app.get("/api/ready")
@@ -246,6 +255,7 @@ def delete_task(task_id: str):
 
 @app.post("/api/tasks/{task_id}/captures")
 async def upload_capture(
+    request: Request,
     task_id: str,
     item_key: str = Form(...),
     mode: str = Form("single"),
@@ -278,8 +288,16 @@ async def upload_capture(
     task_dir = UPLOAD_DIR / task_id
     image_path = task_dir / f"{capture_id}.jpg"
     thumb_path = THUMB_DIR / task_id / f"{capture_id}.jpg"
-    await run_in_threadpool(save_image, img, image_path, 92)
-    await run_in_threadpool(save_image, make_thumb(img), thumb_path, 82)
+    # 取消一致性（best-effort）：先落到临时目录，识别与写库前确认客户端仍在线再提交。
+    tmp_dir = UPLOAD_DIR.parent / "tmp"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    tmp_image = tmp_dir / f"{capture_id}.jpg"
+    tmp_thumb = tmp_dir / f"{capture_id}.thumb.jpg"
+    await run_in_threadpool(save_image, img, tmp_image, 92)
+    await run_in_threadpool(save_image, make_thumb(img), tmp_thumb, 82)
+
+    # 模式由服务端依采集项类型决定，不信任客户端传值
+    server_mode = "coframe" if item["kind"] == "coframe" else "single"
 
     region_tuple = None
     if region.strip():
@@ -291,18 +309,51 @@ async def upload_capture(
             region_tuple = None
 
     started = time.time()
-    result = await run_in_threadpool(recognize, img, region_tuple, (0, 90, 180, 270) if mode == "single" else (0,))
-    metrics = await run_in_threadpool(quality_metrics, img)
-    verdict = quality_verdict(metrics)
+    orientations = (0, 90, 180, 270) if server_mode == "single" else (0,)
+    result = await run_in_threadpool(recognize, img, region_tuple, orientations, server_mode)
+    overall_metrics = await run_in_threadpool(quality_metrics, img)
+    overall_verdict = quality_verdict(overall_metrics)
+    # 质量优先针对目标 SN 区域：有区域时用区域质量作为主判定
+    region_quality = None
+    if region_tuple:
+        rx, ry, rw, rh = region_tuple
+        crop = img[ry : ry + rh, rx : rx + rw]
+        rm = await run_in_threadpool(quality_metrics, crop)
+        region_quality = {"metrics": rm, "verdict": quality_verdict(rm)}
+    primary = region_quality or {"metrics": overall_metrics, "verdict": overall_verdict}
     facts = result.get("facts", {})
 
     quality = {
-        "metrics": metrics,
-        "verdict": verdict,
+        "metrics": primary["metrics"],
+        "verdict": primary["verdict"],
+        "overall": {"metrics": overall_metrics, "verdict": overall_verdict},
+        "region": region_quality,
         "facts": facts,
         "orientation": result.get("orientation", 0),
-        "coframe": {"both_found": bool(facts.get("both_found")), "found": facts.get("found", [])},
+        "coframe": {
+            "both_found": bool(facts.get("both_found")),
+            "found": facts.get("found", []),
+            "coframe_candidates": facts.get("coframe_candidates"),
+        },
     }
+
+    # 提交前断连检查：用户取消（客户端已断开）则丢弃临时文件，不写库、不改任务状态。
+    if await request.is_disconnected():
+        for _tmp in (tmp_image, tmp_thumb):
+            try:
+                _tmp.unlink()
+            except FileNotFoundError:
+                pass
+        return JSONResponse(
+            status_code=499,
+            content={"status": "discarded", "capture_id": capture_id},
+        )
+
+    # 客户端仍在等待：把临时文件落定到正式目录，再入库。
+    image_path.parent.mkdir(parents=True, exist_ok=True)
+    thumb_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_image.replace(image_path)
+    tmp_thumb.replace(thumb_path)
 
     with db.conn() as connection:
         connection.execute(
@@ -310,7 +361,7 @@ async def upload_capture(
                 id=capture_id,
                 task_id=task_id,
                 item_key=item_key,
-                mode=mode,
+                mode=server_mode,
                 image_path=str(image_path),
                 thumb_path=str(thumb_path),
                 width=int(img.shape[1]),
@@ -344,6 +395,8 @@ async def upload_capture(
         connection.execute(
             db.tasks.update().where(db.tasks.c.id == task_id).values(updated_at=stamp)
         )
+        # 补拍/新增照片后旧核验报告失效，下次报告按最新采集重新生成
+        connection.execute(db.decisions.delete().where(db.decisions.c.task_id == task_id))
         db.audit(connection, task_id, "capture", {"item": item_key, "status": result.get("status")})
 
     return {
@@ -425,6 +478,7 @@ def task_report(task_id: str):
                 {
                     "id": c["id"],
                     "item_key": c["item_key"],
+                    "mode": c.get("mode"),
                     "image_url": c["image_url"],
                     "quality": c["quality"],
                     "result": c["result"],

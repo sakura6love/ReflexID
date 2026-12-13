@@ -3,20 +3,24 @@
  *
  * 分工：
  *  - 本地（每 140ms）：亮度 / 反光 / 清晰度 / 抖动 —— 低延迟，纯 JS，不需要网络。
- *  - 云端（每 2.2s 一帧）：SN 候选、包围盒、方向、是否两处同框 —— 2 vCPU 上单次约 1-2s。
+ *  - 云端（每 2.2s 一帧）：SN 候选、包围盒、方向、候选位置 —— 2 vCPU 上单次约 1-2s。
  *
- * 引导状态机优先级：光线 → 反光 → 稳定 → 找不到 SN → 太小 → 偏离 → 方向 → 就绪。
- * 每次只给一条可执行建议，避免"一次说五个问题"等于没说。
+ * 黑屏防护：
+ *  - 不吞 video.play() 异常；明确等待「有效首帧」（videoWidth/Height>0 且 readyState>=2）。
+ *  - 首帧未到达前，emit 的 hint 一律 ready=false —— 快门不 armed，也不上传空白帧。
+ *  - 记录轨道状态 / 实际分辨率 / 播放状态，供诊断区显示（默认隐藏）。
+ *  - 摄像头被占用(NotReadableError)、权限拒绝、超时分别给出不同错误种类。
  */
 
 const WORK_W = 256;
 const SCAN_INTERVAL = 2200;
 const LOCAL_INTERVAL = 140;
+const FIRST_FRAME_TIMEOUT = 6000;
 
 export class CameraError extends Error {
   constructor(kind, message) {
     super(message);
-    this.kind = kind; // insecure | denied | unsupported | unknown
+    this.kind = kind; // insecure | denied | inuse | unsupported | play | timeout | unknown
   }
 }
 
@@ -39,6 +43,11 @@ export class GuidanceCamera {
 
     this.stream = null;
     this.track = null;
+    this.facing = "environment";
+    this.firstFrameReady = false;
+    this.lastError = null;
+    this.lastUploadDims = null;
+
     this.work = document.createElement("canvas");
     this.work.width = WORK_W;
     this.work.height = Math.round((WORK_W * 3) / 4);
@@ -58,42 +67,108 @@ export class GuidanceCamera {
     this.stableSince = 0;
   }
 
-  async start() {
+  async start(facing) {
     if (!cameraSupported()) {
       throw new CameraError("unsupported", "当前浏览器不支持摄像头调用");
     }
     if (!isSecure()) {
       throw new CameraError("insecure", "摄像头需要 HTTPS 或 localhost");
     }
+    this.facing = facing || this.facing || "environment";
     try {
       this.stream = await navigator.mediaDevices.getUserMedia({
         video: {
-          facingMode: { ideal: "environment" },
+          facingMode: { ideal: this.facing },
           width: { ideal: 1920 },
           height: { ideal: 1440 },
         },
         audio: false,
       });
     } catch (error) {
-      const denied = error && (error.name === "NotAllowedError" || error.name === "SecurityError");
-      throw new CameraError(denied ? "denied" : "unknown", denied ? "摄像头权限被拒绝" : "无法打开摄像头");
+      const name = (error && error.name) || "";
+      let kind = "unknown";
+      let message = "无法打开摄像头";
+      if (name === "NotAllowedError" || name === "SecurityError") {
+        kind = "denied"; message = "摄像头权限被拒绝，请在浏览器地址栏权限里重新允许";
+      } else if (name === "NotReadableError" || name === "TrackStartError") {
+        kind = "inuse"; message = "摄像头可能被其它应用占用，请关闭其它相机应用后重试";
+      } else if (name === "NotFoundError" || name === "OverconstrainedError") {
+        kind = "unsupported"; message = "没有找到可用的摄像头";
+      }
+      this.lastError = { kind, name };
+      throw new CameraError(kind, message);
     }
+
     this.video.srcObject = this.stream;
     this.video.setAttribute("playsinline", "");
     this.video.muted = true;
-    await this.video.play().catch(() => {});
     this.track = this.stream.getVideoTracks()[0] || null;
+    if (!this.track || this.track.readyState !== "live") {
+      throw new CameraError("inuse", "摄像头轨道未就绪（可能被占用）");
+    }
+    this.video.muted = true;
+    // 不吞 play() 异常：自动播放被拦截或被系统打断时，必须让上层知道。
+    try {
+      await this.video.play();
+    } catch (error) {
+      this.lastError = { kind: "play", message: String(error) };
+      throw new CameraError("play", "视频播放被浏览器拦截，请点一下页面后重试");
+    }
+
+    await this.waitFirstFrame(FIRST_FRAME_TIMEOUT);
     this.running = true;
     this.loop();
     return this;
   }
 
-  setMode(mode) {
-    this.mode = mode;
+  waitFirstFrame(timeout = FIRST_FRAME_TIMEOUT) {
+    return new Promise((resolve, reject) => {
+      const startedAt = performance.now();
+      const tick = () => {
+        const v = this.video;
+        if (v.videoWidth > 0 && v.videoHeight > 0 && v.readyState >= 2) {
+          this.firstFrameReady = true;
+          resolve(true);
+          return;
+        }
+        if (performance.now() - startedAt > timeout) {
+          this.lastError = { kind: "timeout", message: `首帧超时(${timeout}ms)` };
+          reject(new CameraError("timeout", "摄像头没有产生画面（首帧超时），请重试或改用系统相机"));
+          return;
+        }
+        requestAnimationFrame(tick);
+      };
+      tick();
+    });
   }
 
-  setScanning(on) {
-    this.scanning = on;
+  async restart(facing) {
+    this.stop();
+    return this.start(facing);
+  }
+
+  setMode(mode) { this.mode = mode; }
+  setScanning(on) { this.scanning = on; }
+
+  /** 诊断信息：安全上下文、轨道、实际分辨率、播放状态、首帧是否到达。 */
+  diagnostics() {
+    const v = this.video;
+    const t = this.track;
+    return {
+      secureContext: isSecure(),
+      supported: cameraSupported(),
+      running: this.running,
+      firstFrameReady: this.firstFrameReady,
+      trackState: t ? t.readyState : "none",
+      trackMuted: t ? t.muted : null,
+      width: v ? v.videoWidth : 0,
+      height: v ? v.videoHeight : 0,
+      readyState: v ? v.readyState : 0,
+      paused: v ? v.paused : null,
+      playState: v && typeof v.playState !== "undefined" ? v.playState : "n/a",
+      facing: this.facing,
+      lastError: this.lastError,
+    };
   }
 
   async toggleTorch() {
@@ -115,9 +190,9 @@ export class GuidanceCamera {
     const now = performance.now();
     if (now - this.lastLocal >= LOCAL_INTERVAL) {
       this.lastLocal = now;
-      this.sampleLocal();
+      if (this.firstFrameReady) this.sampleLocal();
       this.emit();
-      if (this.scanning && now - this.lastScanAt >= SCAN_INTERVAL && !this.scanInFlight) {
+      if (this.firstFrameReady && this.scanning && now - this.lastScanAt >= SCAN_INTERVAL && !this.scanInFlight) {
         this.lastScanAt = now;
         this.uploadFrame();
       }
@@ -152,8 +227,6 @@ export class GuidanceCamera {
       }
     }
     const mean = sum / gray.length;
-
-    // Laplacian 方差（清晰度）
     let lapSum = 0;
     let lapSq = 0;
     for (let y = 1; y < h - 1; y += 1) {
@@ -167,7 +240,6 @@ export class GuidanceCamera {
     const n = (w - 2) * (h - 2);
     const lapMean = lapSum / n;
     const sharpness = lapSq / n - lapMean * lapMean;
-
     let motion = 0;
     if (this.prevGray) {
       let diff = 0;
@@ -175,45 +247,45 @@ export class GuidanceCamera {
       motion = (diff / (gray.length / 3)) * 1.4;
     }
     this.prevGray = gray;
-
     this.metrics = {
-      brightness: mean,
-      glare: glareCount / gray.length,
-      sharpness,
-      motion,
+      brightness: mean, glare: glareCount / gray.length, sharpness, motion,
       glareX: glareCount ? glareX / glareCount / w : 0.5,
       glareY: glareCount ? glareY / glareCount / h : 0.5,
     };
   }
 
+  /** 抓取上传用帧；返回 { blob, width, height }（width/height 为上传帧尺寸，用于坐标换算）。 */
   frameBlob(maxSide = 900, quality = 0.72) {
     const video = this.video;
     const vw = video.videoWidth;
     const vh = video.videoHeight;
-    if (!vw) return Promise.resolve(null);
+    if (!vw || !vh) return Promise.resolve(null);
     const scale = Math.min(1, maxSide / Math.max(vw, vh));
     const canvas = document.createElement("canvas");
     canvas.width = Math.round(vw * scale);
     canvas.height = Math.round(vh * scale);
     canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
-    return new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
+    const dims = { width: canvas.width, height: canvas.height };
+    return new Promise((resolve) => {
+      canvas.toBlob((blob) => resolve(blob ? { blob, ...dims } : null), "image/jpeg", quality);
+    });
   }
 
   async uploadFrame() {
+    if (!this.firstFrameReady) return; // 首帧未到，不上传空白帧
     this.scanInFlight = true;
     try {
-      const blob = await this.frameBlob(900, 0.7);
-      if (!blob) return;
+      const shot = await this.frameBlob(900, 0.7);
+      if (!shot || !shot.blob) return;
+      this.lastUploadDims = { width: shot.width, height: shot.height };
       const form = new FormData();
       form.append("mode", this.mode);
       form.append("session", this.session);
-      form.append("file", blob, "frame.jpg");
+      form.append("file", shot.blob, "frame.jpg");
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 9000);
       const response = await fetch("/api/scan/frame", {
-        method: "POST",
-        body: form,
-        signal: controller.signal,
+        method: "POST", body: form, signal: controller.signal,
       });
       clearTimeout(timer);
       if (!response.ok) return;
@@ -233,6 +305,7 @@ export class GuidanceCamera {
   drawBoxes(detections, facts) {
     const canvas = this.canvas;
     const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = Math.round(rect.width * dpr);
     canvas.height = Math.round(rect.height * dpr);
@@ -242,10 +315,13 @@ export class GuidanceCamera {
 
     const vw = this.video.videoWidth || 4;
     const vh = this.video.videoHeight || 3;
-    // object-fit: cover 的映射
-    const scale = Math.max(rect.width / vw, rect.height / vh);
-    const offX = (rect.width - vw * scale) / 2;
-    const offY = (rect.height - vh * scale) / 2;
+    // det 坐标基于「上传帧」(lastUploadDims)，先换算回原始视频分辨率，再套 object-fit: cover。
+    const up = this.lastUploadDims || { width: vw, height: vh };
+    const toVideoX = vw / Math.max(up.width, 1);
+    const toVideoY = vh / Math.max(up.height, 1);
+    const cover = Math.max(rect.width / vw, rect.height / vh);
+    const offX = (rect.width - vw * cover) / 2;
+    const offY = (rect.height - vh * cover) / 2;
 
     const bestSn = (facts && facts.best && facts.best.sn) || null;
     for (const det of detections) {
@@ -254,8 +330,8 @@ export class GuidanceCamera {
       const isSn = bestSn && String(det.text || "").toUpperCase().includes(bestSn.slice(0, 4));
       ctx.beginPath();
       quad.forEach(([x, y], index) => {
-        const px = offX + x * scale;
-        const py = offY + y * scale;
+        const px = offX + x * toVideoX * cover;
+        const py = offY + y * toVideoY * cover;
         if (index === 0) ctx.moveTo(px, py);
         else ctx.lineTo(px, py);
       });
@@ -271,36 +347,38 @@ export class GuidanceCamera {
   }
 
   resolveHint() {
+    if (!this.firstFrameReady) {
+      return { code: "starting", level: "warn", title: "正在获取摄像头画面…", sub: "若长时间黑屏，请用系统相机或选择已有照片", icon: "scan", ready: false };
+    }
     const m = this.metrics;
     const scan = this.lastScanResult;
     const fresh = scan && performance.now() - scan.at < 5000;
     const facts = fresh ? scan.facts || {} : null;
 
     if (m.brightness < 46) {
-      return { code: "dark", level: "bad", title: "光线不足", sub: "打开补光或换个有光的位置", icon: "sun" };
+      return { code: "dark", level: "bad", title: "光线不足", sub: "打开补光或换个有光的位置", icon: "sun", ready: false };
     }
     if (m.glare > 0.075) {
       const dir = m.glareX > 0.55 ? "left" : m.glareX < 0.45 ? "right" : "down";
       return {
-        code: "glare",
-        level: "bad",
-        title: "高光反射挡住了字",
+        code: "glare", level: "bad", title: "高光反射挡住了字",
         sub: dir === "left" ? "把手机向左移，避开反光" : dir === "right" ? "把手机向右移，避开反光" : "略微抬高手机，避开反光",
-        icon: "glare",
+        icon: "glare", ready: false,
         arrow: dir === "left" ? 270 : dir === "right" ? 90 : 180,
       };
     }
     if (m.motion > 26 || m.sharpness < 18) {
-      return { code: "blur", level: "warn", title: "画面在抖", sub: "稳住手腕，或把手机靠在平面上", icon: "hand" };
+      return { code: "blur", level: "warn", title: "画面在抖", sub: "稳住手腕，或把手机靠在平面上", icon: "hand", ready: false };
     }
     if (!facts) {
-      return { code: "warming", level: "warn", title: "正在识别…", sub: "把 SN 那一行放进取景框", icon: "scan" };
+      return { code: "warming", level: "warn", title: "正在识别…", sub: "把 SN 那一行放进取景框", icon: "scan", ready: false };
     }
-    if (this.mode === "coframe" && facts.both_found) {
-      return { code: "ready", level: "ok", title: "两处 SN 都在画面里", sub: "可以拍摄，保持不动", icon: "check", ready: true };
+    // 同框模式：仅在「两处候选位置都存在」时提示可拍；对象身份仍由确认页人工核对。
+    if (this.mode === "coframe" && facts.coframe_candidates && facts.coframe_candidates.present) {
+      return { code: "ready", level: "ok", title: "两处 SN 候选都在画面里", sub: "可拍摄；对象身份需在确认页人工核对", icon: "check", ready: true };
     }
     if (facts.issues && facts.issues.includes("too_small")) {
-      return { code: "far", level: "warn", title: "字太小了", sub: "向标签靠近，让 SN 占满取景框", icon: "scan", arrow: 180 };
+      return { code: "far", level: "warn", title: "字太小了", sub: "向标签靠近，让 SN 占满取景框", icon: "scan", arrow: 180, ready: false };
     }
     if (facts.issues && facts.issues.includes("off_center") && facts.best) {
       const [x0, y0, x1, y1] = facts.best.bbox;
@@ -311,48 +389,36 @@ export class GuidanceCamera {
       const angle = (Math.atan2(dy, dx) * 180) / Math.PI + 90;
       const horizontal = Math.abs(dx) > Math.abs(dy);
       return {
-        code: "center",
-        level: "warn",
-        title: "往箭头方向移动手机",
+        code: "center", level: "warn", title: "往箭头方向移动手机",
         sub: horizontal ? (dx > 0 ? "SN 在右侧，向右移动" : "SN 在左侧，向左移动") : dy > 0 ? "SN 偏下，向下移动" : "SN 偏上，向上移动",
-        icon: "arrow",
-        arrow: Math.round(angle),
-        sn: facts.best.sn,
+        icon: "arrow", arrow: Math.round(angle), sn: facts.best.sn, ready: false,
       };
     }
     if (facts.angle === "vertical" || facts.angle === "rotated") {
-      return { code: "rotate", level: "warn", title: "SN 是竖排的", sub: "把手机转成与文字同一方向", icon: "rotate", sn: facts.best && facts.best.sn };
+      return { code: "rotate", level: "warn", title: "SN 是竖排的", sub: "把手机转成与文字同一方向", icon: "rotate", sn: facts.best && facts.best.sn, ready: false };
     }
     if (facts.best) {
-      return {
-        code: "ready",
-        level: "ok",
-        title: "SN 已锁定",
-        sub: "保持稳定，按快门",
-        icon: "check",
-        ready: true,
-        sn: facts.best.sn,
-      };
+      return { code: "ready", level: "ok", title: "SN 已锁定", sub: "保持稳定，按快门", icon: "check", ready: true, sn: facts.best.sn };
     }
-    return { code: "searching", level: "warn", title: facts.message || "寻找 SN…", sub: "只让 SN 那一行进入取景框", icon: "scan" };
+    return { code: "searching", level: "warn", title: facts.message || "寻找 SN…", sub: "只让 SN 那一行进入取景框", icon: "scan", ready: false };
   }
 
   emit() {
     const hint = this.resolveHint();
     const key = `${hint.code}|${hint.sn || ""}`;
+    const payload = { hint, metrics: this.metrics, scan: this.lastScanResult, diagnostics: this.diagnostics() };
     if (key !== this.lastHintKey) {
       this.lastHintKey = key;
-      this.onState({ hint, metrics: this.metrics, scan: this.lastScanResult });
+      this.onState(payload);
     } else {
-      this.onState({ hint, metrics: this.metrics, scan: this.lastScanResult, quiet: true });
+      this.onState({ ...payload, quiet: true });
     }
   }
 
   async captureBlob() {
+    if (!this.firstFrameReady) return null; // 首帧未到不得拍摄
     const video = this.video;
     const canvas = document.createElement("canvas");
-    // 手机上 videoWidth 常是 1920 以上；原样上传在 2C4G 机器上要 10 秒以上。
-    // 按长边 2048 压缩：SN 字符仍然远大于识别所需的最小笔画宽度，但传输与解码快一个量级。
     const maxSide = 2048;
     const scale = Math.min(1, maxSide / Math.max(video.videoWidth, video.videoHeight));
     canvas.width = Math.round(video.videoWidth * scale);
@@ -365,6 +431,7 @@ export class GuidanceCamera {
 
   stop() {
     this.running = false;
+    this.firstFrameReady = false;
     if (this.stream) {
       this.stream.getTracks().forEach((track) => track.stop());
     }

@@ -1,6 +1,9 @@
 import { api } from "./api.js";
 import { $, $$, esc, icons, relTime, toast, openSheet, closeSheet, showLoading, arrowSvg } from "./ui.js";
-import { GuidanceCamera, CameraError, cameraSupported, isSecure } from "./camera.js";
+
+// camera.js 跟随入口资源版本，避免手机命中旧缓存（黑屏相关修复必须随新版本生效）。
+const _assetVersion = new URL(import.meta.url).search;
+const { GuidanceCamera, CameraError, cameraSupported, isSecure } = await import("./camera.js" + _assetVersion);
 
 const state = {
   templates: [],
@@ -12,6 +15,8 @@ const state = {
   camera: null,
   lastCapture: null,
   engineReady: false,
+  deployVersion: null,
+  shooting: false,
 };
 
 const VIEW_TITLES = {
@@ -282,11 +287,13 @@ function renderCapture() {
         <button class="shutter" id="shutter" data-action="shoot" aria-label="拍摄"></button>
         <div class="cam-side right">
           <span class="small" id="scanState" style="opacity:.7">识别中…</span>
+          <button class="cam-mini-btn" data-action="toggle-diag">诊断</button>
           <button class="cam-mini-btn" data-action="leave-capture">完成</button>
         </div>
       </div>
 
       <div class="cam-toast" id="camToast"></div>
+      <div class="cam-diag" id="camDiag" hidden></div>
     </div>`;
 
   requestAnimationFrame(() => startCamera(mode));
@@ -312,10 +319,16 @@ function photoFallbackHtml(task, item, reason = "") {
           <span class="chip">${esc(task.template_name)}</span>
         </div>
         <p class="small muted" style="margin:0 0 14px">${esc(item.hint || "")}</p>
-        <label class="btn primary wide" for="photoInput" style="cursor:pointer">
-          ${icons.scan} 打开相机拍摄
-        </label>
+        <div class="row" style="gap:10px">
+          <label class="btn primary" for="photoInput" style="cursor:pointer;flex:1">
+            ${icons.scan} 系统相机拍摄
+          </label>
+          <label class="btn ghost" for="photoInputLib" style="cursor:pointer;flex:1">
+            选择已有照片
+          </label>
+        </div>
         <input id="photoInput" type="file" accept="image/*" capture="environment" style="display:none" />
+        <input id="photoInputLib" type="file" accept="image/*" style="display:none" />
         <div id="photoResult" style="margin-top:16px"></div>
       </div>
       <div class="card tight" style="margin-top:14px">
@@ -335,7 +348,7 @@ async function startCamera(mode) {
   const camera = new GuidanceCamera({
     video,
     canvas,
-    onState: ({ hint, metrics, quiet }) => updateHint(hint, metrics, quiet),
+    onState: ({ hint, metrics, quiet, diagnostics }) => updateHint(hint, metrics, quiet, diagnostics),
     onScan: (data) => {
       const el = $("#scanState");
       if (el) el.textContent = data.status === "ok" ? `已识别 ${data.detections.length} 段文字` : "扫描中…";
@@ -367,7 +380,7 @@ function currentItem() {
 
 const HINT_ICONS = { scan: icons.scan, sun: icons.sun, glare: icons.glare, hand: icons.hand, rotate: icons.rotate, check: icons.check, arrow: icons.arrow };
 
-function updateHint(hint, metrics, quiet) {
+function updateHint(hint, metrics, quiet, diagnostics) {
   const box = $("#camHint");
   if (!box) return;
   box.className = `cam-hint ${hint.level === "ok" ? "ok" : hint.level === "bad" ? "bad" : "warn"}`;
@@ -395,29 +408,65 @@ function updateHint(hint, metrics, quiet) {
   setMeter("meterBright", metrics.brightness, 255, 46, 70);
   setMeter("meterGlare", metrics.glare, 0.2, 0.075, 0.045);
   setMeter("meterSharp", Math.min(metrics.sharpness, 400), 400, 18, 40);
+
+  const diag = $("#camDiag");
+  if (diag && diagnostics) {
+    diag.textContent = `部署版本:${state.deployVersion || "未知"}`
+      + ` | 安全上下文:${diagnostics.secureContext} | 支持:${diagnostics.supported}`
+      + ` | 轨道:${diagnostics.trackState} | 分辨率:${diagnostics.width}x${diagnostics.height}`
+      + ` | readyState:${diagnostics.readyState} | paused:${diagnostics.paused}`
+      + ` | 首帧:${diagnostics.firstFrameReady} | 播放:${diagnostics.playState}`
+      + (diagnostics.lastError ? ` | 错误:${diagnostics.lastError.kind || diagnostics.lastError.message || diagnostics.lastError}` : "");
+  }
 }
 
 async function shoot() {
-  if (!state.camera) return;
-  const toastEl = $("#camToast");
-  toastEl.textContent = "正在拍摄并识别…";
-  toastEl.classList.add("show");
+  if (!state.camera || state.shooting) return; // 防重复点击快门
+  state.shooting = true;
   state.camera.setScanning(false);
+  const item = currentItem();
+  let previewUrl = "";
+  try {
+    const shot = await state.camera.frameBlob(640, 0.6);
+    if (shot && shot.blob) previewUrl = URL.createObjectURL(shot.blob);
+  } catch { /* 预览失败不阻塞拍摄 */ }
+  const controller = new AbortController();
+  const sheet = openSheet(`
+    <h3>${esc(item.label)} · 分析中…</h3>
+    ${previewUrl ? `<img src="${previewUrl}" style="width:100%;border-radius:12px;border:1px solid var(--line)"/>` : ""}
+    <div class="row" style="gap:8px;margin-top:10px"><span class="spinner"></span><span class="small muted">上传并识别中…</span></div>
+    <div class="sheet-actions"><button class="btn ghost" data-action="cancel-shot">取消</button></div>`);
+  sheet.querySelector('[data-action="cancel-shot"]').onclick = () => {
+    controller.abort();
+    closeSheet();
+    toast("已停止等待；服务端在写库前会丢弃本次上传");
+  };
   try {
     const blob = await state.camera.captureBlob();
-    if (!blob) throw new Error("拍摄失败");
-    const item = currentItem();
+    if (!blob) throw new Error("相机尚无有效画面，请稍候重试");
     const form = new FormData();
     form.append("item_key", item.item_key);
     form.append("mode", item.kind === "coframe" ? "coframe" : "single");
     form.append("file", blob, "capture.jpg");
-    const data = await api.form(`/api/tasks/${state.task.task.id}/captures`, form);
+    const resp = await fetch(`/api/tasks/${state.task.task.id}/captures`, {
+      method: "POST", body: form, signal: controller.signal,
+    });
+    if (!resp.ok) {
+      const text = await resp.text();
+      throw new Error(text || `上传失败 (${resp.status})`);
+    }
+    const data = await resp.json();
     state.lastCapture = data;
+    closeSheet();
     showResultSheet(data, item);
   } catch (error) {
-    toast(error.message, "err");
+    if (!(error && error.name === "AbortError")) {
+      closeSheet();
+      toast(error.message, "err");
+    }
   } finally {
-    toastEl.classList.remove("show");
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    state.shooting = false;
     if (state.camera) state.camera.setScanning(true);
   }
 }
@@ -726,6 +775,11 @@ document.addEventListener("click", async (event) => {
     pickItemSheet();
     return;
   }
+  if (action === "toggle-diag") {
+    const d = $("#camDiag");
+    if (d) d.hidden = !d.hidden;
+    return;
+  }
   if (action === "toggle-torch") {
     if (!state.camera) return;
     const on = await state.camera.toggleTorch();
@@ -748,7 +802,7 @@ document.addEventListener("click", async (event) => {
 });
 
 document.addEventListener("change", async (event) => {
-  if (event.target.id !== "photoInput") return;
+  if (event.target.id !== "photoInput" && event.target.id !== "photoInputLib") return;
   const file = event.target.files && event.target.files[0];
   if (!file) return;
   const holder = $("#photoResult");
@@ -814,6 +868,10 @@ async function shrinkForUpload(file, maxSide = 2048) {
 async function boot() {
   refreshEngine();
   setInterval(refreshEngine, 12000);
+  try {
+    const health = await fetch("/api/health", { cache: "no-store" }).then((r) => r.json());
+    state.deployVersion = health.version || null;
+  } catch { /* 版本信息缺失不阻塞主流程 */ }
   try {
     const data = await api.get("/api/templates");
     state.templates = data.templates || [];

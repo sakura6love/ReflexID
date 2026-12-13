@@ -48,6 +48,16 @@ dependency-plan.json
 # 产品运行期数据（原始照片、缩略图、SQLite）：本机演示产物，不入库
 data/
 
+# 敏感凭据与证书：绝不入库
+.env
+.env.*
+*.db
+*.sqlite
+*.sqlite3
+*.pem
+*.key
+
+
 # 标注备份与临时核查产物（体积大、可再生成）
 dataset/_backup_*/
 dataset/pilot_review/

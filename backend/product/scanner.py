@@ -128,6 +128,7 @@ def recognize(
     img: np.ndarray,
     region: tuple[int, int, int, int] | None = None,
     orientations: tuple[int, ...] = (0,),
+    mode: str = "single",
 ) -> dict:
     """单张取证识别：可指定裁剪区域，可做方向搜索。
 
@@ -178,7 +179,7 @@ def recognize(
     if chosen is None:
         chosen = tries[0] if tries else {"orientation": 0, "detections": [], "candidates": [], "plausible": [], "status": "empty", "texts": []}
 
-    facts = interpret(chosen["candidates"], chosen["detections"], "single", w, h)
+    facts = interpret(chosen["candidates"], chosen["detections"], mode, w, h)
     pool = chosen.get("plausible") or []
     best = (pool or chosen["candidates"] or [None])[0]
     return {
