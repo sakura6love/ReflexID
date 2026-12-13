@@ -1,0 +1,15 @@
+{
+  "engine": {
+    "det": "PP-OCRv5_mobile_det",
+    "rec": "PP-OCRv5_mobile_rec"
+  },
+  "n": 21,
+  "exact": 11,
+  "exact_rate": 0.5238,
+  "cer": 0.4405,
+  "edit_total": 74,
+  "chars_total": 168,
+  "wall_ms_avg": 2358.4,
+  "max_side_env": "",
+  "note": "云端 ECS / tag=cloud_mobile_gate / 四方向搜索 / 只有字面像 SN 的候选才停止搜索；输入为本地按原图坐标裁好的区域"
+}

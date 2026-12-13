@@ -1,14 +1,14 @@
 {
   "engine": {
-    "det": "PP-OCRv5_mobile_det",
-    "rec": "PP-OCRv5_mobile_rec"
+    "det": "PP-OCRv5_server_det",
+    "rec": "PP-OCRv5_server_rec"
   },
   "n": 21,
-  "exact": 11,
-  "exact_rate": 0.5238,
-  "cer": 0.4405,
-  "edit_total": 74,
+  "exact": 14,
+  "exact_rate": 0.6667,
+  "cer": 0.2262,
+  "edit_total": 38,
   "chars_total": 168,
-  "wall_ms_avg": 2073.7,
+  "wall_ms_avg": 17378.8,
   "note": "云端 4G 单机 / mobile 模型 / 1000px / 四方向搜索；输入为本地按原图坐标裁好的区域"
 }

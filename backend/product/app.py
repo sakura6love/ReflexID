@@ -358,6 +358,9 @@ async def upload_capture(
             "candidates": result.get("candidates", []),
             "raw_texts": result.get("raw_texts", []),
             "orientation": result.get("orientation", 0),
+            # 是否读到「字面上像 SN」的候选：False 表示选中的方向也只是乱码，
+            # 前端据此提示「换角度重拍」而不是把乱码当结果展示。
+            "plausible": bool(result.get("plausible")),
             "tries": result.get("tries", []),
             "elapsed_ms": result.get("elapsed_ms", 0),
         },

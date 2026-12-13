@@ -76,6 +76,28 @@ def sn_like(text: str) -> tuple[str, float] | None:
     return compact, round(min(max(score, 0.0), 0.99), 3)
 
 
+def plausible_sn(sn: str) -> bool:
+    """字面是否像一个真 SN —— 只用来决定「还要不要换方向再试一次」。
+
+    和 heuristic 分不同：这里不判断它是不是机身码，只排除明显的乱码。
+    动机：方向搜索原先用「有没有候选」当停止条件，但 server 模型在侧转标签上
+    也会吐出 `AALARREN` 这类乱码候选，导致永远停在 0°，把方向问题伪装成识别失败。
+    """
+    if not (6 <= len(sn) <= 24):
+        return False
+    if not any(ch.isdigit() for ch in sn):
+        return False
+    if len(set(sn)) < 4:
+        return False
+    if sn.count("-") > 2:
+        return False
+    # 连续 4 个相同字符几乎只出现在误识别里（如 ARLARRRR）
+    for index in range(len(sn) - 3):
+        if len(set(sn[index : index + 4])) == 1:
+            return False
+    return True
+
+
 def candidates_from_detections(detections: list[dict], width: int, height: int) -> list[dict]:
     """把 OCR 检测结果转成候选列表（含归一化包围盒）。"""
     out: list[dict] = []

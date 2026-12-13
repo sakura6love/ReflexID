@@ -134,7 +134,7 @@ def recognize(
     方向选择规则：优先 0°；若 0° 没有 SN 候选，才依次尝试 90/180/270，
     取候选启发式分最高者。规则不接触真值。
     """
-    from .analyzer import candidates_from_detections, interpret
+    from .analyzer import candidates_from_detections, interpret, plausible_sn
 
     h, w = img.shape[:2]
     offset = (0, 0)
@@ -158,29 +158,35 @@ def recognize(
             dets.append(det)
         rh, rw = rotated.shape[:2]
         cands = candidates_from_detections(dets, rw, rh)
+        plausible = [c for c in cands if plausible_sn(c["sn"])]
         entry = {
             "orientation": angle,
             "status": res["status"],
             "detections": dets,
             "candidates": cands,
+            "plausible": plausible,
             "elapsed_ms": res["elapsed_ms"],
             "texts": [d["text"] for d in dets[:12]],
         }
         tries.append(entry)
-        if cands:
+        # 只有读到「字面上像 SN」的候选才停止搜索：有候选但全是乱码时，
+        # 说明这个方向读错了，必须继续试其它方向。
+        if plausible:
             chosen = entry
             break
 
     if chosen is None:
-        chosen = tries[0] if tries else {"orientation": 0, "detections": [], "candidates": [], "status": "empty", "texts": []}
+        chosen = tries[0] if tries else {"orientation": 0, "detections": [], "candidates": [], "plausible": [], "status": "empty", "texts": []}
 
     facts = interpret(chosen["candidates"], chosen["detections"], "single", w, h)
-    best = chosen["candidates"][0] if chosen["candidates"] else None
+    pool = chosen.get("plausible") or []
+    best = (pool or chosen["candidates"] or [None])[0]
     return {
         "status": chosen.get("status", "empty"),
         "orientation": chosen["orientation"],
         "predicted_sn": best["sn"] if best else "",
         "score": best["ocr_score"] if best else 0.0,
+        "plausible": bool(pool),
         "candidates": chosen["candidates"],
         "raw_texts": chosen.get("texts", []),
         "detections": chosen["detections"],

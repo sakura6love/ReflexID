@@ -26,7 +26,8 @@ urllib3.disable_warnings()
 BASE = "https://1.95.160.239"
 ROOT = Path(r"D:\Desktop\ReflexID")
 MANIFEST = ROOT / "dataset/eval_device1/manifest_frozen.csv"
-OUT = ROOT / "dataset/eval_device1/cloud_mobile"
+TAG = __import__("os").environ.get("CLOUD_EVAL_TAG", "cloud_mobile")
+OUT = ROOT / "dataset/eval_device1" / TAG
 
 
 def edit_distance(a: str, b: str) -> int:
@@ -111,7 +112,7 @@ def main() -> int:
         )
         print(f"{row['sample_id']:<26} truth={truth:<10} pred={pred:<12} angle={orientation} wall={wall}ms")
 
-    with (OUT / "cloud_mobile.csv").open("w", encoding="utf-8-sig", newline="") as fh:
+    with (OUT / f"{TAG}.csv").open("w", encoding="utf-8-sig", newline="") as fh:
         writer = csv.DictWriter(fh, fieldnames=list(out_rows[0].keys()))
         writer.writeheader()
         writer.writerows(out_rows)
@@ -125,7 +126,9 @@ def main() -> int:
         "edit_total": total_edit,
         "chars_total": total_chars,
         "wall_ms_avg": round(sum(r["wall_ms"] for r in out_rows) / len(out_rows), 1),
-        "note": "云端 4G 单机 / mobile 模型 / 1000px / 四方向搜索；输入为本地按原图坐标裁好的区域",
+        "max_side_env": __import__("os").environ.get("REFLEXID_OCR_MAX_SIDE", ""),
+        "note": f"云端 ECS / tag={TAG} / 四方向搜索 / 只有字面像 SN 的候选才停止搜索；"
+                "输入为本地按原图坐标裁好的区域",
     }
     (OUT / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(summary, ensure_ascii=False, indent=2))

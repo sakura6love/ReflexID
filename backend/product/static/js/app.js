@@ -519,12 +519,15 @@ function renderVerify() {
       const caps = byItem[item.item_key] || [];
       const latest = caps[caps.length - 1];
       const res = latest && latest.result;
-      const level = res ? (res.status === "ok" ? "ok" : "warn") : caps.length ? "warn" : "pending";
+      // 读到「字面上不像 SN」的乱码时不能当成 ok：那只是 OCR 的误识别，
+      // 必须显示为需重拍，否则核验页会把乱码当成有效序列号。
+      const readOk = !!res && res.status === "ok" && res.plausible !== false && !!res.predicted_sn;
+      const level = res ? (readOk ? "ok" : "warn") : caps.length ? "warn" : "pending";
       const statusChip =
         level === "ok"
           ? `<span class="chip ok">${esc(res.predicted_sn)}</span>`
           : level === "warn"
-          ? `<span class="chip warn">${res && res.status === "ok" ? esc(res.predicted_sn) : "需重拍"}</span>`
+          ? `<span class="chip warn">${readOk ? esc(res.predicted_sn) : "需重拍"}</span>`
           : `<span class="chip">待拍</span>`;
       const thumb = latest
         ? `<img src="${esc(latest.thumb_url)}" alt="" style="width:52px;height:52px;object-fit:cover;border-radius:10px;border:1px solid var(--line)" />`
@@ -756,7 +759,8 @@ document.addEventListener("change", async (event) => {
   form.append("file", await shrinkForUpload(file), "photo.jpg");
   try {
     const data = await api.form(`/api/tasks/${state.task.task.id}/captures`, form);
-    const sn = data.result.predicted_sn;
+    // 字面不像 SN 时按「没读到」处理：乱码不能当成识别成功
+    const sn = data.result.plausible === false ? "" : data.result.predicted_sn;
     const quality = data.quality || {};
     const verdict = quality.verdict || {};
     const ISSUE_TEXT = {
@@ -770,6 +774,8 @@ document.addEventListener("change", async (event) => {
       ? issues.join("；")
       : sn
       ? "画面质量合格，可以进入核验"
+      : data.result.plausible === false
+      ? "读到的是乱码，请把 SN 转正、拉近后重拍"
       : "画面清晰，但没有读到 SN：请把 SN 字符框在画面中间、占宽 1/3 以上";
     holder.innerHTML = `
       <img src="${esc(data.thumb_url)}" style="width:100%;border-radius:12px;border:1px solid var(--line)" />
