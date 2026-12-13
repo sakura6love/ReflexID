@@ -61,10 +61,19 @@ export class GuidanceCamera {
     this.scanning = true;
     this.mode = "single";
     this.session = Math.random().toString(36).slice(2, 10);
-    this.metrics = { brightness: 0, glare: 0, sharpness: 0, motion: 0, glareX: 0.5, glareY: 0.5 };
+    this.metrics = {
+      brightness: 0, glare: 0, sharpness: 0, motion: 0, glareX: 0.5, glareY: 0.5,
+      roi_brightness_mean: 0, roi_glare_ratio: 0, roi_sharpness: 0,
+      roi_glare_cx: 0.5, roi_glare_cy: 0.5, roi_valid: false,
+    };
     this.running = false;
     this.lastHintKey = "";
     this.stableSince = 0;
+    this.stable_hint = null;
+    this.pending_key = "";
+    this.pending_count = 0;
+    this.min_support_frames = 2;
+    this.item_hint = "";
   }
 
   async start(facing) {
@@ -148,6 +157,7 @@ export class GuidanceCamera {
   }
 
   setMode(mode) { this.mode = mode; }
+  setItemHint(text) { this.item_hint = String(text || ""); }
   setScanning(on) { this.scanning = on; }
 
   /** 诊断信息：安全上下文、轨道、实际分辨率、播放状态、首帧是否到达。 */
@@ -251,7 +261,72 @@ export class GuidanceCamera {
       brightness: mean, glare: glareCount / gray.length, sharpness, motion,
       glareX: glareCount ? glareX / glareCount / w : 0.5,
       glareY: glareCount ? glareY / glareCount / h : 0.5,
+      roi_valid: false,
     };
+    // 目标区域（SN 及邻域）采样：仅当存在新鲜的最佳候选时计算，供引导判定“目标区”质量
+    const scan = this.lastScanResult;
+    if (scan && scan.facts && scan.facts.best && scan.facts.best.bbox
+        && performance.now() - scan.at < 5000) {
+      Object.assign(this.metrics, this.sample_region(scan.facts.best.bbox));
+    }
+  }
+
+  /** 目标区域采样：按归一化 bbox 外扩 6% 邻域统计亮度/高光/清晰度 + 高光质心。 */
+  sample_region(bbox) {
+    try {
+      const w = this.work.width;
+      const h = this.work.height;
+      const pad = 0.06;
+      const x0 = Math.max(0, bbox[0] - pad);
+      const y0 = Math.max(0, bbox[1] - pad);
+      const x1 = Math.min(1, bbox[2] + pad);
+      const y1 = Math.min(1, bbox[3] + pad);
+      const px0 = Math.floor(x0 * w);
+      const py0 = Math.floor(y0 * h);
+      const rw = Math.max(1, Math.ceil(x1 * w) - px0);
+      const rh = Math.max(1, Math.ceil(y1 * h) - py0);
+      if (rw < 4 || rh < 4) return { roi_valid: false };
+      const data = this.wctx.getImageData(px0, py0, rw, rh).data;
+      const n = rw * rh;
+      let sum = 0;
+      let glareCount = 0;
+      let gx = 0;
+      let gy = 0;
+      const gray = new Float32Array(n);
+      for (let yy = 0; yy < rh; yy += 1) {
+        for (let xx = 0; xx < rw; xx += 1) {
+          const i = (yy * rw + xx) * 4;
+          const v = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+          gray[yy * rw + xx] = v;
+          sum += v;
+          if (v >= 249) { glareCount += 1; gx += xx; gy += yy; }
+        }
+      }
+      const mean = sum / n;
+      let lapSum = 0;
+      let lapSq = 0;
+      let cnt = 0;
+      for (let yy = 1; yy < rh - 1; yy += 1) {
+        for (let xx = 1; xx < rw - 1; xx += 1) {
+          const idx = yy * rw + xx;
+          const lap = gray[idx - rw] + gray[idx + rw] + gray[idx - 1] + gray[idx + 1] - 4 * gray[idx];
+          lapSum += lap;
+          lapSq += lap * lap;
+          cnt += 1;
+        }
+      }
+      const sharp = cnt > 0 ? lapSq / cnt - (lapSum / cnt) * (lapSum / cnt) : 0;
+      return {
+        roi_valid: true,
+        roi_brightness_mean: mean,
+        roi_glare_ratio: glareCount / n,
+        roi_sharpness: sharp,
+        roi_glare_cx: (px0 + (glareCount ? gx / glareCount : rw / 2)) / w,
+        roi_glare_cy: (py0 + (glareCount ? gy / glareCount : rh / 2)) / h,
+      };
+    } catch {
+      return { roi_valid: false };
+    }
   }
 
   /** 抓取上传用帧；返回 { blob, width, height }（width/height 为上传帧尺寸，用于坐标换算）。 */
@@ -354,57 +429,93 @@ export class GuidanceCamera {
     const scan = this.lastScanResult;
     const fresh = scan && performance.now() - scan.at < 5000;
     const facts = fresh ? scan.facts || {} : null;
+    const best = facts && facts.best ? facts.best : null;
 
-    if (m.brightness < 46) {
-      return { code: "dark", level: "bad", title: "光线不足", sub: "打开补光或换个有光的位置", icon: "sun", ready: false };
+    // ---------- 未定位目标：只给寻靶/避光提示，禁止用全图高光断言“遮挡文字” ----------
+    if (!best) {
+      if (m.brightness < 46) {
+        return { code: "dark", level: "bad", title: "光线不足", sub: "打开补光或换个有光的位置", icon: "sun", ready: false };
+      }
+      if (m.glare > 0.09) {
+        return { code: "bright_area", level: "warn", title: "画面亮区较多，请避开强光", sub: "调整角度，减少强光直射", icon: "glare", ready: false };
+      }
+      const isPlate = this.mode !== "coframe" && /机|铭牌|机身/.test(this.item_hint || "");
+      if (isPlate) {
+        return { code: "aim_plate", level: "warn", title: "请对准机身铭牌", sub: "让铭牌字符进入取景框", icon: "scan", ready: false };
+      }
+      return { code: "move_sn", level: "warn", title: "请将包装序列号移入框内", sub: "让 SN 占宽 1/3 以上", icon: "scan", ready: false };
     }
-    if (m.glare > 0.075) {
-      const dir = m.glareX > 0.55 ? "left" : m.glareX < 0.45 ? "right" : "down";
-      return {
-        code: "glare", level: "bad", title: "高光反射挡住了字",
-        sub: dir === "left" ? "把手机向左移，避开反光" : dir === "right" ? "把手机向右移，避开反光" : "略微抬高手机，避开反光",
-        icon: "glare", ready: false,
-        arrow: dir === "left" ? 270 : dir === "right" ? 90 : 180,
-      };
+
+    // ---------- 已定位目标：优先按目标区域（ROI）质量判定 ----------
+    const roiOk = !!m.roi_valid;
+    if (roiOk && m.roi_glare_ratio > 0.075 && this._glare_overlaps_target(m, best)) {
+      return { code: "glare", level: "warn", title: "目标区反光较强", sub: "轻微改变拍摄角度或避开光源", icon: "glare", ready: false };
     }
-    if (m.motion > 26 || m.sharpness < 18) {
-      return { code: "blur", level: "warn", title: "画面在抖", sub: "稳住手腕，或把手机靠在平面上", icon: "hand", ready: false };
-    }
-    if (!facts) {
-      return { code: "warming", level: "warn", title: "正在识别…", sub: "把 SN 那一行放进取景框", icon: "scan", ready: false };
-    }
-    // 同框模式：仅在「两处候选位置都存在」时提示可拍；对象身份仍由确认页人工核对。
-    if (this.mode === "coframe" && facts.coframe_candidates && facts.coframe_candidates.present) {
-      return { code: "ready", level: "ok", title: "两处 SN 候选都在画面里", sub: "可拍摄；对象身份需在确认页人工核对", icon: "check", ready: true };
+    if (roiOk && m.roi_brightness_mean < 46) {
+      return { code: "dark", level: "warn", title: "目标区域偏暗", sub: "开补光或靠近光源", icon: "sun", ready: false };
     }
     if (facts.issues && facts.issues.includes("too_small")) {
-      return { code: "far", level: "warn", title: "字太小了", sub: "向标签靠近，让 SN 占满取景框", icon: "scan", arrow: 180, ready: false };
+      return { code: "far", level: "warn", title: "字太小了", sub: "向标签靠近，让 SN 占满取景框", icon: "scan", ready: false };
     }
-    if (facts.issues && facts.issues.includes("off_center") && facts.best) {
-      const [x0, y0, x1, y1] = facts.best.bbox;
-      const cx = (x0 + x1) / 2;
-      const cy = (y0 + y1) / 2;
-      const dx = cx - 0.5;
-      const dy = cy - 0.5;
-      const angle = (Math.atan2(dy, dx) * 180) / Math.PI + 90;
-      const horizontal = Math.abs(dx) > Math.abs(dy);
-      return {
-        code: "center", level: "warn", title: "往箭头方向移动手机",
-        sub: horizontal ? (dx > 0 ? "SN 在右侧，向右移动" : "SN 在左侧，向左移动") : dy > 0 ? "SN 偏下，向下移动" : "SN 偏上，向上移动",
-        icon: "arrow", arrow: Math.round(angle), sn: facts.best.sn, ready: false,
-      };
+    if (facts.issues && facts.issues.includes("off_center")) {
+      const bbox = best.bbox || [0.3, 0.4, 0.7, 0.6];
+      const dx = (bbox[0] + bbox[2]) / 2 - 0.5;
+      const dy = (bbox[1] + bbox[3]) / 2 - 0.5;
+      const angle = facts.angle;
+      const tooSmall = Math.abs(dx) < 0.06 && Math.abs(dy) < 0.06;
+      if (tooSmall || (angle !== "horizontal" && angle !== "vertical")) {
+        return { code: "tilt_adjust", level: "warn", title: "轻微改变拍摄角度", sub: "稳住手机，对准 SN", icon: "hand", ready: false };
+      }
+      if (angle === "horizontal") {
+        const right = dx > 0;
+        return { code: "center", level: "warn", title: right ? "向右移动手机" : "向左移动手机", sub: "让 SN 居中", icon: "arrow", arrow: right ? 90 : 270, sn: best.sn, ready: false };
+      }
+      const down = dy > 0;
+      return { code: "center", level: "warn", title: down ? "向下移动手机" : "向上移动手机", sub: "让 SN 居中", icon: "arrow", arrow: down ? 180 : 0, sn: best.sn, ready: false };
     }
     if (facts.angle === "vertical" || facts.angle === "rotated") {
-      return { code: "rotate", level: "warn", title: "SN 是竖排的", sub: "把手机转成与文字同一方向", icon: "rotate", sn: facts.best && facts.best.sn, ready: false };
+      return { code: "rotate", level: "warn", title: "SN 是竖排的", sub: "把手机转成与文字同一方向", icon: "rotate", sn: best.sn, ready: false };
     }
-    if (facts.best) {
-      return { code: "ready", level: "ok", title: "SN 已锁定", sub: "保持稳定，按快门", icon: "check", ready: true, sn: facts.best.sn };
+
+    // ---------- 可拍摄（armed）收敛：仅候选满足条件才 ready ----------
+    if (this._armed_ready(m, facts, best)) {
+      return { code: "ready", level: "ok", title: "SN 已锁定", sub: "保持稳定，按快门", icon: "check", ready: true, sn: best.sn };
     }
-    return { code: "searching", level: "warn", title: facts.message || "寻找 SN…", sub: "只让 SN 那一行进入取景框", icon: "scan", ready: false };
+    if (this.mode === "coframe" && !(facts.coframe_candidates && facts.coframe_candidates.present)) {
+      return { code: "wait_other", level: "warn", title: "等待另一处 SN", sub: "后退让包装与机身同时入镜", icon: "scan", sn: best.sn, ready: false };
+    }
+    return { code: "candidate", level: "warn", title: "发现 SN 候选", sub: "保持稳定", icon: "scan", sn: best.sn, ready: false };
+  }
+
+  /** 目标区高光是否与目标重叠：ROI 采样已限定在目标邻域，质心明显偏离目标中心视为外部强光。 */
+  _glare_overlaps_target(m, best) {
+    const bbox = best.bbox || [0.3, 0.4, 0.7, 0.6];
+    const cx = (bbox[0] + bbox[2]) / 2;
+    const cy = (bbox[1] + bbox[3]) / 2;
+    const dist = Math.hypot((m.roi_glare_cx || cx) - cx, (m.roi_glare_cy || cy) - cy);
+    return dist < 0.35;
+  }
+
+  /** armed 收敛条件：候选存在 + 覆盖率/得分达标 + 无阻塞问题 + 方向非竖排 + 目标区质量合格。 */
+  _armed_ready(m, facts, best) {
+    if (!best) return false;
+    const coverage = Number(best.coverage ?? best.char_h ?? 0);
+    const score = Number(best.score ?? best.ocr_score ?? 0);
+    if (coverage && coverage < 0.026) return false;
+    if (score && score < 0.3) return false;
+    if (facts.issues && (facts.issues.includes("too_small") || facts.issues.includes("off_center"))) return false;
+    if (facts.angle === "vertical" || facts.angle === "rotated") return false;
+    if (m.roi_valid) {
+      if (m.roi_brightness_mean < 46) return false;
+      if (m.roi_glare_ratio > 0.09) return false;
+    }
+    if (this.mode === "coframe" && !(facts.coframe_candidates && facts.coframe_candidates.present)) return false;
+    return true;
   }
 
   emit() {
-    const hint = this.resolveHint();
+    const raw = this.resolveHint();
+    const hint = this.stabilizeHint(raw);
     const key = `${hint.code}|${hint.sn || ""}`;
     const payload = { hint, metrics: this.metrics, scan: this.lastScanResult, diagnostics: this.diagnostics() };
     if (key !== this.lastHintKey) {
@@ -413,6 +524,32 @@ export class GuidanceCamera {
     } else {
       this.onState({ ...payload, quiet: true });
     }
+  }
+
+  /** 多帧稳定器：主提示需连续 >= min_support_frames 帧一致才切换，防单帧抖动/快门闪烁。 */
+  stabilizeHint(raw) {
+    const key = `${raw.code}|${raw.sn || ""}`;
+    if (!this.stable_hint || raw.code === "starting") {
+      this.stable_hint = raw;
+      this.pending_key = key;
+      this.pending_count = 0;
+      return raw;
+    }
+    if (key === `${this.stable_hint.code}|${this.stable_hint.sn || ""}`) {
+      this.pending_key = key;
+      this.pending_count = 0;
+      return this.stable_hint;
+    }
+    if (key === this.pending_key) {
+      this.pending_count += 1;
+    } else {
+      this.pending_key = key;
+      this.pending_count = 1;
+    }
+    if (this.pending_count >= this.min_support_frames) {
+      this.stable_hint = raw;
+    }
+    return this.stable_hint;
   }
 
   async captureBlob() {

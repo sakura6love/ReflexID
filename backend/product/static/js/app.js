@@ -16,6 +16,8 @@ const state = {
   lastCapture: null,
   engineReady: false,
   deployVersion: null,
+  recognizedTextCount: null,
+  user: null,
   shooting: false,
 };
 
@@ -250,22 +252,35 @@ function renderCapture() {
     return;
   }
 
+  const currentIndex = Math.max(1, items.findIndex((i) => i.item_key === current.item_key) + 1);
+  const requiredTotal = items.filter((i) => i.required).length;
+  const requiredDone = task.progress && typeof task.progress.done === "number" ? task.progress.done : "—";
+
   container.innerHTML = `
     <div class="cam-shell">
-      <video class="cam-video" id="camVideo" playsinline muted autoplay></video>
-      <canvas class="cam-canvas" id="camCanvas"></canvas>
-      <div class="guide-frame" id="guideFrame"><i></i></div>
+      <div class="cam-stage" id="camStage">
+        <video class="cam-video" id="camVideo" playsinline muted autoplay></video>
+        <canvas class="cam-canvas" id="camCanvas"></canvas>
+        <div class="guide-frame" id="guideFrame"><i></i></div>
 
-      <div class="cam-top">
-        <button class="icon-btn" data-action="leave-capture" aria-label="关闭">${icons.close}</button>
-        <div class="cam-title">
-          <b>${esc(current.label)}</b>
-          <span>${esc(task.template_name)} · ${mode === "coframe" ? "同框模式" : "单码模式"}</span>
+        <div class="cam-top">
+          <button class="icon-btn" data-action="leave-capture" aria-label="关闭">${icons.close}</button>
+          <div class="cam-title">
+            <b>${esc(current.label)}</b>
+            <span>${esc(task.template_name)} · ${mode === "coframe" ? "同框模式" : "单码模式"}</span>
+            <span id="itemProgress">第 ${currentIndex}/${items.length} 项 · 必拍 ${requiredDone}/${requiredTotal}</span>
+          </div>
+          <div class="cam-top-actions">
+            <button class="icon-btn" data-action="switch-item" aria-label="切换采集项">${icons.list}</button>
+            <button class="icon-btn" data-action="capture-more" aria-label="更多">${icons.more}</button>
+          </div>
         </div>
-        <button class="icon-btn" data-action="switch-item" aria-label="切换采集项">${icons.bolt}</button>
+
+        <div class="cam-diag" id="camDiag" hidden></div>
+        <div class="cam-toast" id="camToast"></div>
       </div>
 
-      <div class="cam-hint" id="camHint">
+      <div class="cam-hint" id="camHint" aria-live="polite">
         <div class="hint-arrow" id="hintIcon">${icons.scan}</div>
         <div class="hint-body">
           <div class="hint-title" id="hintTitle">正在启动相机…</div>
@@ -276,24 +291,19 @@ function renderCapture() {
       <div class="meter-row">
         <div class="meter" id="meterBright"><label>亮度</label><div class="val">–</div><div class="mini-bar"><i></i></div></div>
         <div class="meter" id="meterGlare"><label>反光</label><div class="val">–</div><div class="mini-bar"><i></i></div></div>
-        <div class="meter" id="meterSharp"><label>清晰</label><div class="val">–</div><div class="mini-bar"><i></i></div></div>
+        <div class="meter" id="meterSharp"><label>清晰度</label><div class="val">–</div><div class="mini-bar"><i></i></div></div>
       </div>
 
       <div class="cam-bottom">
         <div class="cam-side">
           <button class="cam-mini-btn" data-action="toggle-torch">${icons.sun} 补光</button>
-          <button class="cam-mini-btn" data-action="pick-item">${esc(items.length)} 项</button>
         </div>
         <button class="shutter" id="shutter" data-action="shoot" aria-label="拍摄"></button>
         <div class="cam-side right">
-          <span class="small" id="scanState" style="opacity:.7">识别中…</span>
-          <button class="cam-mini-btn" data-action="toggle-diag">诊断</button>
+          <span class="small" id="scanState" style="opacity:.7">正在寻找 SN</span>
           <button class="cam-mini-btn" data-action="leave-capture">完成</button>
         </div>
       </div>
-
-      <div class="cam-toast" id="camToast"></div>
-      <div class="cam-diag" id="camDiag" hidden></div>
     </div>`;
 
   requestAnimationFrame(() => startCamera(mode));
@@ -350,12 +360,13 @@ async function startCamera(mode) {
     canvas,
     onState: ({ hint, metrics, quiet, diagnostics }) => updateHint(hint, metrics, quiet, diagnostics),
     onScan: (data) => {
-      const el = $("#scanState");
-      if (el) el.textContent = data.status === "ok" ? `已识别 ${data.detections.length} 段文字` : "扫描中…";
+      // 识别段数仅在诊断展示，主界面 scanState 由引导状态驱动
+      if (data && Array.isArray(data.detections)) state.recognizedTextCount = data.detections.length;
     },
     onError: (error) => toast(error.message, "err"),
   });
   camera.setMode(mode);
+  camera.setItemHint(currentItem().hint || currentItem().label || "");
   try {
     await camera.start();
     state.camera = camera;
@@ -380,6 +391,45 @@ function currentItem() {
 
 const HINT_ICONS = { scan: icons.scan, sun: icons.sun, glare: icons.glare, hand: icons.hand, rotate: icons.rotate, check: icons.check, arrow: icons.arrow };
 
+const METER_THRESHOLDS = {
+  brightness_dark: 46, brightness_warn: 70, brightness_over: 205,
+  glare_warn: 0.045, glare_bad: 0.075, sharp_bad: 18, sharp_warn: 40,
+};
+
+// 指标语义映射：把原始 metrics 映射为中文语义状态 + 绿/黄/红（ok/warn/bad）
+function mapMeterStatus(metrics) {
+  const m = metrics || {};
+  const b = Number(m.brightness);
+  const g = Number(m.glare);
+  const s = Number(m.sharpness);
+  let brightness_level = "—", brightness_color = "warn";
+  if (Number.isFinite(b)) {
+    if (b < METER_THRESHOLDS.brightness_dark) { brightness_level = "偏暗"; brightness_color = "bad"; }
+    else if (b < METER_THRESHOLDS.brightness_warn) { brightness_level = "偏暗"; brightness_color = "warn"; }
+    else if (b > METER_THRESHOLDS.brightness_over) { brightness_level = "过亮"; brightness_color = "warn"; }
+    else { brightness_level = "正常"; brightness_color = "ok"; }
+  }
+  let glare_level = "—", glare_color = "warn";
+  if (Number.isFinite(g)) {
+    if (g <= METER_THRESHOLDS.glare_warn) { glare_level = "正常"; glare_color = "ok"; }
+    else if (g <= METER_THRESHOLDS.glare_bad) { glare_level = "偏多"; glare_color = "warn"; }
+    else { glare_level = "偏多"; glare_color = "bad"; }
+  }
+  let sharpness_level = "—", sharpness_color = "warn";
+  if (Number.isFinite(s)) {
+    if (s < METER_THRESHOLDS.sharp_bad) { sharpness_level = "模糊"; sharpness_color = "bad"; }
+    else if (s < METER_THRESHOLDS.sharp_warn) { sharpness_level = "模糊"; sharpness_color = "warn"; }
+    else { sharpness_level = "清晰"; sharpness_color = "ok"; }
+  }
+  return { brightness_level, brightness_color, glare_level, glare_color, sharpness_level, sharpness_color };
+}
+
+const SCAN_STATE_TEXT = {
+  starting: "正在启动…", searching: "正在寻找 SN", move_sn: "正在寻找 SN", aim_plate: "请对准机身铭牌",
+  bright_area: "亮区较多", dark: "光线不足", glare: "反光偏强", far: "请靠近", center: "请对准",
+  tilt_adjust: "微调角度", rotate: "请转正", candidate: "发现 SN 候选", wait_other: "等待另一处 SN", ready: "可拍摄",
+};
+
 function updateHint(hint, metrics, quiet, diagnostics) {
   const box = $("#camHint");
   if (!box) return;
@@ -389,34 +439,49 @@ function updateHint(hint, metrics, quiet, diagnostics) {
     icon.innerHTML = hint.arrow !== undefined ? arrowSvg(hint.arrow) : HINT_ICONS[hint.icon] || icons.scan;
   }
   $("#hintTitle").textContent = hint.title;
-  $("#hintSub").textContent = hint.sn ? `已读到 ${hint.sn}` : hint.sub;
+  $("#hintSub").textContent = hint.sn ? `已读到 ${hint.sn}` : (hint.sub || "");
 
   const frame = $("#guideFrame");
   if (frame) frame.classList.toggle("is-ready", !!hint.ready);
   const shutter = $("#shutter");
   if (shutter) shutter.classList.toggle("armed", !!hint.ready);
 
-  const setMeter = (id, value, max, badAt, warnAt) => {
+  const status = mapMeterStatus(metrics);
+  const applyMeter = (id, level, color) => {
     const node = $(`#${id}`);
     if (!node) return;
-    const pct = Math.max(4, Math.min(100, (value / max) * 100));
-    node.querySelector(".mini-bar > i").style.width = `${pct}%`;
-    node.querySelector(".val").textContent = id === "meterGlare" ? `${(value * 100).toFixed(1)}%` : Math.round(value);
-    node.classList.toggle("bad", id === "meterGlare" ? value > badAt : value < badAt);
-    node.classList.toggle("warn", id === "meterGlare" ? value > warnAt && value <= badAt : value < warnAt && value >= badAt);
+    node.querySelector(".val").textContent = level;
+    node.classList.remove("ok", "warn", "bad");
+    node.classList.add(color);
+    const bar = node.querySelector(".mini-bar > i");
+    if (bar) bar.style.width = color === "ok" ? "100%" : color === "warn" ? "62%" : "32%";
   };
-  setMeter("meterBright", metrics.brightness, 255, 46, 70);
-  setMeter("meterGlare", metrics.glare, 0.2, 0.075, 0.045);
-  setMeter("meterSharp", Math.min(metrics.sharpness, 400), 400, 18, 40);
+  applyMeter("meterBright", status.brightness_level, status.brightness_color);
+  applyMeter("meterGlare", status.glare_level, status.glare_color);
+  applyMeter("meterSharp", status.sharpness_level, status.sharpness_color);
+
+  const ss = $("#scanState");
+  if (ss) ss.textContent = SCAN_STATE_TEXT[hint.code] || "正在寻找 SN";
 
   const diag = $("#camDiag");
-  if (diag && diagnostics) {
-    diag.textContent = `部署版本:${state.deployVersion || "未知"}`
-      + ` | 安全上下文:${diagnostics.secureContext} | 支持:${diagnostics.supported}`
-      + ` | 轨道:${diagnostics.trackState} | 分辨率:${diagnostics.width}x${diagnostics.height}`
-      + ` | readyState:${diagnostics.readyState} | paused:${diagnostics.paused}`
-      + ` | 首帧:${diagnostics.firstFrameReady} | 播放:${diagnostics.playState}`
-      + (diagnostics.lastError ? ` | 错误:${diagnostics.lastError.kind || diagnostics.lastError.message || diagnostics.lastError}` : "");
+  if (diag) {
+    const braw = Number.isFinite(Number(metrics.brightness)) ? Math.round(metrics.brightness) : "—";
+    const gratio = Number.isFinite(Number(metrics.glare)) ? `${(metrics.glare * 100).toFixed(1)}%` : "—";
+    const sfeat = Number.isFinite(Number(metrics.sharpness)) ? Math.round(metrics.sharpness) : "—";
+    const lines = [
+      `部署版本: ${state.deployVersion || "未知"}`,
+      `亮度: ${braw}（范围 0–255）`,
+      `高亮像素占比: ${gratio}`,
+      `清晰度特征值: ${sfeat}（显示上限 400）`,
+      `已识别文字段数: ${state.recognizedTextCount ?? "—"}`,
+    ];
+    if (diagnostics) {
+      lines.push(`安全上下文:${diagnostics.secureContext} | 支持:${diagnostics.supported}`);
+      lines.push(`轨道:${diagnostics.trackState} | 分辨率:${diagnostics.width}x${diagnostics.height}`);
+      lines.push(`readyState:${diagnostics.readyState} | paused:${diagnostics.paused} | 首帧:${diagnostics.firstFrameReady} | 播放:${diagnostics.playState}`);
+      if (diagnostics.lastError) lines.push(`错误:${diagnostics.lastError.kind || diagnostics.lastError.message || diagnostics.lastError}`);
+    }
+    diag.textContent = lines.join("\n");
   }
 }
 
@@ -542,6 +607,27 @@ async function pickItemSheet() {
       renderCapture();
     };
   });
+}
+
+/* 更多菜单：诊断面板 + 系统相机/相册降级入口（诊断弱化到此处，主区不再直达） */
+function openCaptureMoreSheet() {
+  const sheet = openSheet(`
+    <h3>更多</h3>
+    <div style="display:grid;gap:8px">
+      <button class="btn ghost wide" data-more="diag">诊断面板</button>
+      <label class="btn ghost wide" for="photoInput" style="cursor:pointer;justify-content:center">${icons.scan} 系统相机拍摄</label>
+      <label class="btn ghost wide" for="photoInputLib" style="cursor:pointer;justify-content:center">从相册选择</label>
+      <input id="photoInput" type="file" accept="image/*" capture="environment" style="display:none" />
+      <input id="photoInputLib" type="file" accept="image/*" style="display:none" />
+      <div id="photoResult"></div>
+    </div>
+    <div class="sheet-actions"><button class="btn primary" data-more="close">完成</button></div>`);
+  sheet.querySelector('[data-more="diag"]').onclick = () => {
+    const d = $("#camDiag");
+    if (d) d.hidden = !d.hidden;
+    closeSheet();
+  };
+  sheet.querySelector('[data-more="close"]').onclick = () => closeSheet();
 }
 
 /* ------------------------------------------------------------------ 核验页 */
@@ -775,6 +861,10 @@ document.addEventListener("click", async (event) => {
     pickItemSheet();
     return;
   }
+  if (action === "capture-more") {
+    openCaptureMoreSheet();
+    return;
+  }
   if (action === "toggle-diag") {
     const d = $("#camDiag");
     if (d) d.hidden = !d.hidden;
@@ -866,6 +956,11 @@ async function shrinkForUpload(file, maxSide = 2048) {
 }
 
 async function boot() {
+  try {
+    const meResp = await fetch("/api/auth/me", { cache: "no-store", credentials: "same-origin" });
+    if (!meResp.ok) { window.location.href = "/static/login.html"; return; }
+    state.user = (await meResp.json()).user;
+  } catch { window.location.href = "/static/login.html"; return; }
   refreshEngine();
   setInterval(refreshEngine, 12000);
   try {

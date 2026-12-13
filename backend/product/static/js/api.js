@@ -1,6 +1,10 @@
 const jsonHeaders = { "Content-Type": "application/json" };
 
 async function parse(response) {
+  if (response.status === 401) {
+    if (!location.pathname.endsWith("/login.html")) location.href = "/static/login.html";
+    throw new Error("未登录或会话已过期");
+  }
   const text = await response.text();
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = { detail: text }; }
@@ -12,11 +16,11 @@ async function parse(response) {
 }
 
 export const api = {
-  get: (path) => fetch(path, { cache: "no-store" }).then(parse),
+  get: (path) => fetch(path, { cache: "no-store", credentials: "same-origin" }).then(parse),
   post: (path, body) =>
-    fetch(path, { method: "POST", headers: jsonHeaders, body: JSON.stringify(body || {}) }).then(parse),
-  del: (path) => fetch(path, { method: "DELETE" }).then(parse),
-  form: (path, formData) => fetch(path, { method: "POST", body: formData }).then(parse),
+    fetch(path, { method: "POST", headers: jsonHeaders, credentials: "same-origin", body: JSON.stringify(body || {}) }).then(parse),
+  del: (path) => fetch(path, { method: "DELETE", credentials: "same-origin" }).then(parse),
+  form: (path, formData) => fetch(path, { method: "POST", credentials: "same-origin", body: formData }).then(parse),
 };
 
 export function health() {

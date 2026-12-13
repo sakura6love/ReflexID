@@ -23,7 +23,9 @@ from sqlalchemy import (
     Text,
     create_engine,
     func,
+    inspect,
     select,
+    text,
 )
 from sqlalchemy.engine import Engine
 
@@ -42,6 +44,7 @@ tasks = Table(
     Column("region_rule", String(64), default=""),
     Column("status", String(24), default="collecting"),
     Column("note", Text, default=""),
+    Column("owner_id", String(24), default=""),
     Column("created_at", String(32), nullable=False),
     Column("updated_at", String(32), nullable=False),
 )
@@ -112,6 +115,27 @@ audit_log = Table(
     Column("action", String(64), nullable=False),
     Column("detail", Text, default="{}"),
     Column("created_at", String(32), nullable=False),
+)
+
+# 账号与登录会话（管理员 admin / 配送员 courier）
+users = Table(
+    "users",
+    _metadata,
+    Column("id", String(24), primary_key=True),
+    Column("username", String(64), nullable=False, unique=True),
+    Column("password_hash", Text, nullable=False),
+    Column("role", String(24), nullable=False, default="courier"),  # admin / courier
+    Column("created_at", String(32), nullable=False),
+)
+
+sessions = Table(
+    "sessions",
+    _metadata,
+    Column("token", String(64), primary_key=True),
+    Column("user_id", String(24), nullable=False),
+    Column("role", String(24), nullable=False),
+    Column("created_at", String(32), nullable=False),
+    Column("expires_at", Integer, nullable=False),  # epoch 秒
 )
 
 _engine: Engine | None = None
@@ -221,3 +245,75 @@ def audit(connection, task_id: str, action: str, detail: dict | None = None) -> 
 
 def count_tasks(connection) -> int:
     return int(connection.execute(select(func.count()).select_from(tasks)).scalar() or 0)
+
+
+# ---------------------------------------------------------------------------
+# 账号 / 会话
+# ---------------------------------------------------------------------------
+
+def create_user(connection, username: str, password_hash: str, role: str) -> str:
+    user_id = new_id("u")
+    connection.execute(
+        users.insert().values(
+            id=user_id, username=username, password_hash=password_hash,
+            role=role, created_at=now_iso(),
+        )
+    )
+    return user_id
+
+
+def get_user_by_username(connection, username: str) -> dict | None:
+    row = connection.execute(select(users).where(users.c.username == username)).first()
+    return row_to_dict(row) if row else None
+
+
+def get_user(connection, user_id: str) -> dict | None:
+    row = connection.execute(select(users).where(users.c.id == user_id)).first()
+    return row_to_dict(row) if row else None
+
+
+def count_users(connection) -> int:
+    return int(connection.execute(select(func.count()).select_from(users)).scalar() or 0)
+
+
+def create_session(connection, token: str, user_id: str, role: str, expires_at: int) -> None:
+    connection.execute(
+        sessions.insert().values(
+            token=token, user_id=user_id, role=role,
+            created_at=now_iso(), expires_at=int(expires_at),
+        )
+    )
+
+
+def get_session(connection, token: str) -> dict | None:
+    row = connection.execute(select(sessions).where(sessions.c.token == token)).first()
+    return row_to_dict(row) if row else None
+
+
+def delete_session(connection, token: str) -> None:
+    connection.execute(sessions.delete().where(sessions.c.token == token))
+
+
+def purge_expired_sessions(connection, now_epoch: int) -> None:
+    connection.execute(sessions.delete().where(sessions.c.expires_at < int(now_epoch)))
+
+
+# ---------------------------------------------------------------------------
+# 模式初始化与可回滚迁移
+# ---------------------------------------------------------------------------
+
+def ensure_schema() -> None:
+    """幂等建表 + 为历史库补 owner_id 列（不改动/删除既有数据）。
+
+    - 新库：create_all 直接建出 users / sessions / tasks(含 owner_id)。
+    - 历史库：tasks 若缺 owner_id，则 ADD COLUMN（默认空串 = 无主，不分配给任何新用户）。
+    回滚：见 scripts/migrate_add_owner_and_users.py 的 revert（从备份恢复或回删列）。
+    """
+    engine = get_engine()
+    _metadata.create_all(engine)
+    inspector = inspect(engine)
+    if "tasks" in inspector.get_table_names():
+        cols = {c["name"] for c in inspector.get_columns("tasks")}
+        if "owner_id" not in cols:
+            with engine.begin() as connection:
+                connection.execute(text("ALTER TABLE tasks ADD COLUMN owner_id VARCHAR(24) DEFAULT ''"))

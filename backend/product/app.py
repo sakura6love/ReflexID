@@ -19,17 +19,18 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from . import db
+from . import auth, db, session_cache
 from .analyzer import candidates_from_detections, interpret
 from .asset_version import DEFAULT_VERSION, inject_asset_version, resolve_deploy_version
 from .decide import decide, persist
@@ -70,6 +71,8 @@ async def lifespan(app: FastAPI):
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     THUMB_DIR.mkdir(parents=True, exist_ok=True)
     db.get_engine()
+    db.ensure_schema()
+    auth.seed_default_users()
     if os.environ.get("REFLEXID_EAGER_LOAD", "0") == "1":
         try:
             await run_in_threadpool(warmup)
@@ -82,17 +85,12 @@ app = FastAPI(title="视证通 ReflexID", version=_deploy_version(), lifespan=li
 
 if STATIC_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
-app.mount("/media/uploads", StaticFiles(directory=str(UPLOAD_DIR)), name="uploads")
-app.mount("/media/thumbs", StaticFiles(directory=str(THUMB_DIR)), name="thumbs")
+# 原图/缩略图不再公开静态挂载：改由受控接口按身份与任务归属校验后返回文件
 
 
-def _media_url(path: str, kind: str = "uploads") -> str:
-    try:
-        name = Path(path).name
-        parent = Path(path).parent.name
-        return f"/media/{kind}/{parent}/{name}"
-    except Exception:  # noqa: BLE001
-        return ""
+def _capture_media_url(task_id: str, capture_id: str, kind: str = "orig") -> str:
+    """受控原图/缩略图 URL（经身份与任务归属校验后由后端返回文件）。"""
+    return f"/api/tasks/{task_id}/captures/{capture_id}/image?kind={kind}"
 
 
 @app.get("/")
@@ -120,13 +118,100 @@ def ready():
     )
 
 
+# --------------------------------------------------------------- 鉴权辅助 / 账号 / 受控资源
+
+def _require_task_access(connection, task_id: str, user: dict) -> dict:
+    """任务存在性 + 归属校验：管理员任意访问，普通用户仅本人任务。"""
+    task = db.get_task(connection, task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    if user["role"] != "admin" and task.get("owner_id", "") != user["id"]:
+        raise HTTPException(status_code=403, detail="无权访问该任务")
+    return task
+
+
+@app.post("/api/auth/login")
+def auth_login(payload: dict):
+    username = ((payload or {}).get("username") or "").strip()
+    password = (payload or {}).get("password") or ""
+    with db.conn() as connection:
+        result = auth.login(connection, username, password)
+    if not result:
+        raise HTTPException(status_code=401, detail="用户名或密码错误")
+    response = JSONResponse({"user": result["user"], "expires_at": result["expires_at"]})
+    response.set_cookie(
+        auth.SESSION_COOKIE, result["token"], max_age=auth.session_ttl_seconds(),
+        httponly=True, samesite="lax", secure=auth.cookie_secure(),
+    )
+    return response
+
+
+@app.post("/api/auth/logout")
+def auth_logout(request: Request):
+    token = request.cookies.get(auth.SESSION_COOKIE)
+    if token:
+        with db.conn() as connection:
+            db.delete_session(connection, token)
+    response = JSONResponse({"ok": True})
+    response.delete_cookie(auth.SESSION_COOKIE)
+    return response
+
+
+@app.get("/api/auth/me")
+def auth_me(user: dict = Depends(auth.get_current_user)):
+    return {"user": user}
+
+
+@app.get("/api/tasks/{task_id}/captures/{capture_id}/image")
+def capture_image(task_id: str, capture_id: str, kind: str = "orig",
+                  user: dict = Depends(auth.get_current_user)):
+    """受控原图/缩略图：校验身份与任务归属后返回文件（替代原公开 /media 静态目录）。"""
+    with db.conn() as connection:
+        _require_task_access(connection, task_id, user)
+        row = connection.execute(
+            db.select(db.captures).where(
+                (db.captures.c.id == capture_id) & (db.captures.c.task_id == task_id)
+            )
+        ).first()
+        if not row:
+            raise HTTPException(status_code=404, detail="图片不存在")
+        capture = db.row_to_dict(row)
+    path = capture["thumb_path"] if (kind == "thumb" and capture.get("thumb_path")) else capture["image_path"]
+    file_path = Path(path)
+    if not file_path.exists():
+        raise HTTPException(status_code=404, detail="图片文件缺失")
+    return FileResponse(file_path)
+
+
+@app.get("/api/admin/diagnostics")
+def admin_diagnostics(user: dict = Depends(auth.require_admin)):
+    """连接诊断（仅管理员），脱敏：仅返回后端类型/连通性，不含密码或完整连接串。"""
+    diagnostics = {"deploy_version": _deploy_version(), "db": {}, "cache": {}}
+    try:
+        engine = db.get_engine()
+        with db.conn() as connection:
+            db.count_tasks(connection)
+        diagnostics["db"] = {"backend": engine.dialect.name, "connected": True}
+    except Exception as exc:  # noqa: BLE001
+        diagnostics["db"] = {"backend": None, "connected": False, "error": type(exc).__name__}
+    try:
+        cache = session_cache.get_cache()
+        cache.set("rx:diag", "1", 30)
+        ok = cache.get("rx:diag") == "1"
+        diagnostics["cache"] = {"backend": cache.backend(), "connected": bool(ok)}
+    except Exception as exc:  # noqa: BLE001
+        diagnostics["cache"] = {"backend": None, "connected": False, "error": type(exc).__name__}
+    diagnostics["redis_configured"] = bool((os.environ.get("REDIS_URL") or "").strip())
+    return diagnostics
+
+
 @app.get("/api/templates")
-def templates():
+def templates(user: dict = Depends(auth.get_current_user)):
     return {"templates": TEMPLATES}
 
 
 @app.post("/api/tasks")
-async def create_task(payload: dict):
+async def create_task(payload: dict, user: dict = Depends(auth.get_current_user)):
     key = (payload or {}).get("template_key", "")
     template = get_template(key)
     if not template:
@@ -145,6 +230,7 @@ async def create_task(payload: dict):
                 region_rule=template.get("region", ""),
                 status="collecting",
                 note=(payload.get("note") or "")[:500],
+                owner_id=user["id"],
                 created_at=stamp,
                 updated_at=stamp,
             )
@@ -191,8 +277,8 @@ def _task_bundle(connection, task_id: str) -> dict:
 
     results_by_capture = {r["capture_id"]: r for r in results}
     for cap in captures:
-        cap["image_url"] = _media_url(cap["image_path"], "uploads")
-        cap["thumb_url"] = _media_url(cap["thumb_path"], "thumbs") if cap.get("thumb_path") else cap["image_url"]
+        cap["image_url"] = _capture_media_url(task_id, cap["id"], "orig")
+        cap["thumb_url"] = _capture_media_url(task_id, cap["id"], "thumb")
         cap["result"] = results_by_capture.get(cap["id"])
 
     template = get_template(task["template_key"]) or {}
@@ -216,11 +302,13 @@ def _task_bundle(connection, task_id: str) -> dict:
 
 
 @app.get("/api/tasks")
-def list_tasks():
+def list_tasks(user: dict = Depends(auth.get_current_user)):
     with db.conn() as connection:
-        rows = connection.execute(
-            db.select(db.tasks).order_by(db.tasks.c.created_at.desc()).limit(50)
-        ).all()
+        query = db.select(db.tasks).order_by(db.tasks.c.created_at.desc())
+        if user["role"] != "admin":
+            # 普通用户仅见本人任务；历史无主任务(owner_id='')不对任何普通用户可见
+            query = query.where(db.tasks.c.owner_id == user["id"])
+        rows = connection.execute(query.limit(50)).all()
         out = []
         for row in rows:
             task = db.row_to_dict(row)
@@ -235,16 +323,16 @@ def list_tasks():
 
 
 @app.get("/api/tasks/{task_id}")
-def task_detail(task_id: str):
+def task_detail(task_id: str, user: dict = Depends(auth.get_current_user)):
     with db.conn() as connection:
+        _require_task_access(connection, task_id, user)
         return _task_bundle(connection, task_id)
 
 
 @app.delete("/api/tasks/{task_id}")
-def delete_task(task_id: str):
+def delete_task(task_id: str, user: dict = Depends(auth.get_current_user)):
     with db.conn() as connection:
-        if not db.get_task(connection, task_id):
-            raise HTTPException(status_code=404, detail="任务不存在")
+        _require_task_access(connection, task_id, user)
         connection.execute(db.captures.delete().where(db.captures.c.task_id == task_id))
         connection.execute(db.results.delete().where(db.results.c.task_id == task_id))
         connection.execute(db.decisions.delete().where(db.decisions.c.task_id == task_id))
@@ -261,6 +349,7 @@ async def upload_capture(
     mode: str = Form("single"),
     region: str = Form(""),
     file: UploadFile = File(...),
+    user: dict = Depends(auth.get_current_user),
 ):
     data = await file.read(MAX_UPLOAD_BYTES + 1)
     await file.close()
@@ -278,6 +367,8 @@ async def upload_capture(
         task = db.get_task(connection, task_id)
         if not task:
             raise HTTPException(status_code=404, detail="任务不存在")
+        if user["role"] != "admin" and task.get("owner_id", "") != user["id"]:
+            raise HTTPException(status_code=403, detail="无权访问该任务")
         items = db.list_items(connection, task_id)
         item = next((i for i in items if i["item_key"] == item_key), None)
         if item is None:
@@ -310,7 +401,29 @@ async def upload_capture(
 
     started = time.time()
     orientations = (0, 90, 180, 270) if server_mode == "single" else (0,)
-    result = await run_in_threadpool(recognize, img, region_tuple, orientations, server_mode)
+    img_hash = hashlib.sha256(data).hexdigest()
+    done_key = f"rx:done:{task_id}:{item_key}:{img_hash}"
+    # 重复提交控制：已成功提交过的同一张图在短期 TTL 内直接拒绝（取消/丢弃不会落标记）
+    try:
+        if session_cache.get_cache().get(done_key):
+            return JSONResponse(status_code=409, content={
+                "status": "duplicate", "detail": "该图片已提交过，请勿重复提交",
+            })
+    except Exception:  # noqa: BLE001 - 缓存不可用时不阻断正常上传
+        pass
+    # 短期结果缓存：同一张图在 TTL 内复用识别结果，避免重复推理（异常一律降级为实时识别）
+    cache_key = f"rx:ocr:{img_hash}"
+    result = None
+    try:
+        result = session_cache.cache_get(cache_key)
+    except Exception:  # noqa: BLE001
+        result = None
+    if not isinstance(result, dict):
+        result = await run_in_threadpool(recognize, img, region_tuple, orientations, server_mode)
+        try:
+            session_cache.cache_set(cache_key, result, ttl=300)
+        except Exception:  # noqa: BLE001 - 缓存失败不影响持久化
+            pass
     overall_metrics = await run_in_threadpool(quality_metrics, img)
     overall_verdict = quality_verdict(overall_metrics)
     # 质量优先针对目标 SN 区域：有区域时用区域质量作为主判定
@@ -399,10 +512,16 @@ async def upload_capture(
         connection.execute(db.decisions.delete().where(db.decisions.c.task_id == task_id))
         db.audit(connection, task_id, "capture", {"item": item_key, "status": result.get("status")})
 
+    try:
+        session_cache.get_cache().set(done_key, "1", ttl=600)
+        session_cache.put_capture_session(task_id, item_key, {"state": "captured", "img_hash": img_hash})
+    except Exception:  # noqa: BLE001 - 缓存标记失败不影响已持久化结果
+        pass
+
     return {
         "capture_id": capture_id,
-        "image_url": _media_url(str(image_path), "uploads"),
-        "thumb_url": _media_url(str(thumb_path), "thumbs"),
+        "image_url": _capture_media_url(task_id, capture_id, "orig"),
+        "thumb_url": _capture_media_url(task_id, capture_id, "thumb"),
         "quality": quality,
         "result": {
             "status": result.get("status"),
@@ -426,10 +545,16 @@ async def scan_live_frame(
     mode: str = Form("single"),
     session: str = Form(""),
     file: UploadFile = File(...),
+    user: dict = Depends(auth.get_current_user),
 ):
     """实时引导：扫一帧。上一帧未完成时直接返回 busy，绝不排队。"""
     data = await file.read(3 * 1024 * 1024)
     await file.close()
+    try:  # 采集会话心跳（短期缓存，失败不影响识别主流程）
+        session_cache.cache_set(f"rx:scan:{session or 'default'}",
+                                {"last_ts": time.time(), "mode": mode}, ttl=120)
+    except Exception:  # noqa: BLE001
+        pass
     if not data:
         raise HTTPException(status_code=400, detail="空帧")
 
@@ -446,14 +571,15 @@ async def scan_live_frame(
 
 
 @app.post("/api/scan/ping")
-async def scan_ping(payload: dict):
+async def scan_ping(payload: dict, user: dict = Depends(auth.get_current_user)):
     """前端把本地算出的质量指标发上来，这里只回确认与版本，便于记录引导链路。"""
     return {"ok": True, "ts": time.time(), "models": {"det": DET_MODEL, "rec": REC_MODEL}}
 
 
 @app.post("/api/tasks/{task_id}/decide")
-def decide_task(task_id: str):
+def decide_task(task_id: str, user: dict = Depends(auth.get_current_user)):
     with db.conn() as connection:
+        _require_task_access(connection, task_id, user)
         bundle = _task_bundle(connection, task_id)
     decision = decide(bundle["task"], bundle["items"], bundle["captures"], bundle["results"])
     decision["id"] = persist(task_id, decision)
@@ -461,8 +587,9 @@ def decide_task(task_id: str):
 
 
 @app.get("/api/tasks/{task_id}/report")
-def task_report(task_id: str):
+def task_report(task_id: str, user: dict = Depends(auth.get_current_user)):
     with db.conn() as connection:
+        _require_task_access(connection, task_id, user)
         bundle = _task_bundle(connection, task_id)
         decision = bundle["decision"]
         if not decision:
@@ -492,8 +619,9 @@ def task_report(task_id: str):
 
 
 @app.get("/api/tasks/{task_id}/export")
-def export_task(task_id: str):
+def export_task(task_id: str, user: dict = Depends(auth.get_current_user)):
     with db.conn() as connection:
+        _require_task_access(connection, task_id, user)
         bundle = _task_bundle(connection, task_id)
         decision = bundle["decision"] or decide(
             bundle["task"], bundle["items"], bundle["captures"], bundle["results"]

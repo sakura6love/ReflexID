@@ -1,0 +1,5 @@
+# 云上适配可选依赖（不安装则保持 SQLite + 内存降级，线上不受影响）
+# RDS for PostgreSQL 驱动（SQLAlchemy URL: postgresql+psycopg2://user:pass@host:5432/db）
+psycopg2-binary>=2.9
+# 华为云 DCS Redis 客户端（session_cache.py 惰性导入）
+redis>=5.0

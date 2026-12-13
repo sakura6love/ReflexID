@@ -23,6 +23,13 @@
   --r-md: 16px;
   --r-sm: 11px;
   --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-l: env(safe-area-inset-left, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
+  --cam-gap: 10px;
+  --cam-pad: 14px;
+  --meter-font: 12px;
+  --shutter-size: 74px;
   --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB",
     "Microsoft YaHei", sans-serif;
   --mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
@@ -308,7 +315,18 @@ body.cam-mode .topbar, body.cam-mode .tabbar { display: none; }
   background: #000;
   animation: none;
 }
-.cam-shell { position: relative; flex: 1; overflow: hidden; background: #05080d; }
+.cam-shell {
+  display: flex; flex-direction: column;
+  flex: 1; min-height: 0;
+  height: 100vh; height: 100dvh;
+  gap: var(--cam-gap);
+  background: #05080d;
+}
+/* 取景区：video/canvas/取景框/顶部栏/诊断浮层都限定在此，不覆盖下方控件流 */
+.cam-stage {
+  position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden;
+  background: #05080d;
+}
 .cam-video {
   position: absolute; inset: 0; width: 100%; height: 100%;
   object-fit: cover; background: #000; z-index: 0;
@@ -339,12 +357,14 @@ body.cam-mode .topbar, body.cam-mode .tabbar { display: none; }
   color: #fff; backdrop-filter: blur(8px); cursor: pointer;
 }
 .icon-btn svg { width: 19px; height: 19px; }
+.cam-top-actions { display: flex; gap: 8px; }
 .cam-title { text-align: center; flex: 1; min-width: 0; }
 .cam-title b { display: block; font-size: 14px; }
 .cam-title span { font-size: 11px; color: rgba(255, 255, 255, 0.6); }
+#itemProgress { display: block; font-size: 10.5px; color: rgba(255, 255, 255, 0.72); margin-top: 2px; letter-spacing: 0.3px; }
 
 .guide-frame {
-  position: absolute; inset: 16% 8% 30% 8%;
+  position: absolute; inset: 12% 8% 12% 8%;
   border-radius: 18px;
   pointer-events: none; z-index: 2;
   transition: border-color 0.25s, box-shadow 0.25s;
@@ -365,16 +385,16 @@ body.cam-mode .topbar, body.cam-mode .tabbar { display: none; }
 .guide-frame.is-ready { box-shadow: 0 0 0 2px rgba(53, 224, 196, 0.22) inset, 0 0 32px rgba(53, 224, 196, 0.18); }
 
 .cam-hint {
-  position: absolute; left: 16px; right: 16px; bottom: 196px;
-  z-index: 4;
+  flex: none; margin: 0 var(--cam-pad);
   display: flex; align-items: center; gap: 12px;
-  padding: 13px 15px;
+  padding: 12px 14px;
   border-radius: 16px;
   background: rgba(8, 13, 20, 0.82);
   border: 1px solid rgba(255, 255, 255, 0.13);
   backdrop-filter: blur(14px);
   box-shadow: 0 14px 40px rgba(0, 0, 0, 0.5);
   transition: border-color 0.25s, background 0.25s;
+  white-space: normal; word-break: break-word;
 }
 .cam-hint.ok { border-color: rgba(53, 224, 196, 0.5); background: rgba(8, 30, 27, 0.85); }
 .cam-hint.warn { border-color: rgba(255, 181, 69, 0.45); }
@@ -396,7 +416,7 @@ body.cam-mode .topbar, body.cam-mode .tabbar { display: none; }
 }
 
 .meter-row {
-  position: absolute; left: 16px; right: 16px; bottom: 156px; z-index: 3;
+  flex: none; margin: 0 var(--cam-pad);
   display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
 }
 .meter {
@@ -404,21 +424,25 @@ body.cam-mode .topbar, body.cam-mode .tabbar { display: none; }
   background: rgba(8, 13, 20, 0.68); border: 1px solid rgba(255, 255, 255, 0.1);
   backdrop-filter: blur(8px);
 }
-.meter label { display: block; font-size: 10px; letter-spacing: 1px; color: rgba(255, 255, 255, 0.55); text-transform: uppercase; }
-.meter .val { font-family: var(--mono); font-size: 12px; margin-top: 3px; }
+.meter label { display: block; font-size: 10px; letter-spacing: 1px; color: rgba(255, 255, 255, 0.62); text-transform: uppercase; }
+.meter .val { font-size: var(--meter-font); font-weight: 600; margin-top: 3px; color: var(--text); }
 .meter .mini-bar { margin-top: 5px; height: 3px; border-radius: 2px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
 .meter .mini-bar > i { display: block; height: 100%; background: var(--accent); transition: width 0.25s; }
+.meter.ok .val { color: var(--ok); }
+.meter.warn .val { color: var(--warn); }
+.meter.bad .val { color: var(--danger); }
+.meter.ok .mini-bar > i { background: var(--ok); }
 .meter.bad .mini-bar > i { background: var(--danger); }
 .meter.warn .mini-bar > i { background: var(--warn); }
 
 .cam-bottom {
-  position: absolute; left: 0; right: 0; bottom: 0; z-index: 5;
-  padding: 22px 24px calc(26px + var(--safe-b));
+  flex: none;
+  padding: 8px calc(var(--cam-pad) + var(--safe-r)) calc(var(--cam-gap) + var(--safe-b)) calc(var(--cam-pad) + var(--safe-l));
   display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px;
-  background: linear-gradient(0deg, rgba(0, 0, 0, 0.9), rgba(0, 0, 0, 0));
+  background: #05080d;
 }
 .shutter {
-  width: 74px; height: 74px; border-radius: 50%;
+  width: var(--shutter-size); height: var(--shutter-size); border-radius: 50%;
   border: 3px solid rgba(255, 255, 255, 0.85);
   background: transparent; padding: 5px; cursor: pointer;
   transition: transform 0.12s;
@@ -609,6 +633,19 @@ body.cam-mode .topbar, body.cam-mode .tabbar { display: none; }
   background-size: 200% 100%; animation: shimmer 1.4s infinite; border-radius: 12px;
 }
 @keyframes shimmer { to { background-position: -200% 0; } }
+
+/* 多尺寸：小屏压缩间距；极矮屏折叠指标栏；横屏矮屏进一步压缩，快门保持居中 */
+@media (max-height: 640px) {
+  :root { --cam-gap: 6px; --shutter-size: 62px; --meter-font: 11px; --cam-pad: 10px; }
+}
+@media (max-height: 560px) {
+  .meter-row { display: none; }
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  :root { --cam-gap: 6px; --shutter-size: 60px; }
+  .cam-top { padding-top: calc(env(safe-area-inset-top, 0px) + 6px); }
+  .cam-hint { padding: 8px 10px; }
+}
 
 @media (min-width: 480px) {
   .stage { padding-left: 20px; padding-right: 20px; }
