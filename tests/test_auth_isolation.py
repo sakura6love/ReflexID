@@ -157,3 +157,40 @@ def test_admin_diagnostics_redacted(env) -> None:
 
 def test_non_admin_diagnostics_forbidden(env) -> None:
     assert _client(env, "alice").get("/api/admin/diagnostics").status_code == 403
+
+
+def test_retake_recomputes_decision(env, monkeypatch) -> None:
+    # 补拍走 upload 路径（app.py:512 删除旧决策）→ 报告按最新采集重算
+    from backend.product import app as app_module
+
+    monkeypatch.setattr(app_module, "recognize", lambda *a, **k: {
+        "status": "ok", "predicted_sn": "PF5VLFT4", "candidates": [], "raw_texts": [],
+        "score": 0.9, "orientation": 0, "elapsed_ms": 10, "facts": {}, "plausible": True, "tries": [],
+    }, raising=False)
+    alice = _client(env, "alice")
+    assert alice.post("/api/tasks/taskA/decide").status_code == 200
+    db = env["db"]
+    with db.conn() as con:
+        before = con.execute(
+            db.select(db.func.count()).select_from(db.decisions).where(db.decisions.c.task_id == "taskA")
+        ).scalar()
+    assert before >= 1
+    # 补拍一张新图（走 upload_capture → 触发删除旧决策）
+    resp = alice.post(
+        "/api/tasks/taskA/captures",
+        data={"item_key": "package_sn", "mode": "single", "region": ""},
+        files={"file": ("retake.jpg", _jpeg_bytes(), "image/jpeg")},
+    )
+    assert resp.status_code == 200
+    with db.conn() as con:
+        after = con.execute(
+            db.select(db.func.count()).select_from(db.decisions).where(db.decisions.c.task_id == "taskA")
+        ).scalar()
+    assert after == 0  # 补拍后旧决策已删
+    # 重新核验 → 仅保留按最新采集重算的一条
+    assert alice.post("/api/tasks/taskA/decide").status_code == 200
+    with db.conn() as con:
+        final = con.execute(
+            db.select(db.func.count()).select_from(db.decisions).where(db.decisions.c.task_id == "taskA")
+        ).scalar()
+    assert final == 1

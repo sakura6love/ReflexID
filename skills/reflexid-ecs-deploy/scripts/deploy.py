@@ -4,9 +4,9 @@
 安全边界：
 - 默认 dry-run：仅打印计划，不连接、不改线上、需显式 --apply。
 - 不创建 ECS/EIP 等收费资源；保留现有 ECS/数据/证书/环境。
-- SSH 凭据从环境变量 REFLEXID_SSH_* 或本地被忽略文件读取；
-- 应用初始账号密码在**服务器端随机生成**并写入 `.env`，**不回显、不进入聊天/日志**。
-- 发布前备份应用与数据库；验证失败自动回滚；日志写入 logs/deploy-<ts>.log（脱敏）。
+- 发布前对「应用 + 数据库」双备份并记 sha256/大小，**发布前校验备份存在且完整**，失败即中止（不覆盖线上）。
+- 回滚只使用 **predeploy（部署前）** 快照；postdeploy 快照仅审计，禁止作为恢复点。
+- SSH 凭据从环境变量或本地被忽略文件读取；应用初始账号密码服务器端随机生成，不回显、不入日志。
 
 用法：
   python scripts/deploy.py --version <部署版本>            # 只读预演
@@ -37,8 +37,8 @@ FILE_LIST = [
     "backend/product/static/login.html",
 ]
 REMOTE_APP = "/opt/reflexid/app"
-REMOTE_BK = "/opt/reflexid/backups"
 
+# 备份：应用(压缩包) + 数据库(文件) 双备份；结构化输出 sha/大小/来源；DB 缺失即失败（不静默跳过）
 BACKUP_SH = r"""
 set -e
 APP=/opt/reflexid/app
@@ -46,13 +46,30 @@ BK=/opt/reflexid/backups
 TS=$(date +%Y%m%d-%H%M%S)
 mkdir -p "$BK"
 APPTAR="$BK/app-${TS}-predeploy.tar.gz"
-DBBK="$BK/reflexid-db-${TS}.db"
+DBBK="$BK/reflexid-db-${TS}-predeploy.db"
 tar czf "$APPTAR" -C /opt/reflexid app
 DBF="$APP/data/reflexid.db"; [ -f "$DBF" ] || DBF="/opt/reflexid/data/reflexid.db"
-if [ -f "$DBF" ]; then cp "$DBF" "$DBBK"; echo "DB_SRC=$DBF"; fi
+if [ ! -f "$DBF" ]; then echo "DB_MISSING=$DBF"; exit 3; fi
+cp "$DBF" "$DBBK"
+echo "BACKUP_KIND=predeploy"
 echo "BACKUP_APP=$APPTAR"
 echo "BACKUP_DB=$DBBK"
-sha256sum "$APPTAR"
+echo "DB_SRC=$DBF"
+echo "SHA_APP=$(sha256sum "$APPTAR" | cut -d' ' -f1)"
+echo "SHA_DB=$(sha256sum "$DBBK" | cut -d' ' -f1)"
+echo "SIZE_APP=$(stat -c%s "$APPTAR")"
+echo "SIZE_DB=$(stat -c%s "$DBBK")"
+"""
+
+# 发布前校验：存在、非空、sha256 一致、tar 可解压、db 非空可读；任一失败 BACKUP_VERIFIED=0（中止）
+VERIFY_BACKUP_SH = r"""
+ok=1
+[ -f "__APPTAR__" ] && [ -s "__APPTAR__" ] || ok=0
+[ -f "__DBBK__" ] && [ -s "__DBBK__" ] || ok=0
+[ "$(sha256sum "__APPTAR__" | cut -d' ' -f1)" = "__SHA_APP__" ] || ok=0
+[ "$(sha256sum "__DBBK__" | cut -d' ' -f1)" = "__SHA_DB__" ] || ok=0
+tar tzf "__APPTAR__" >/dev/null 2>&1 || ok=0
+if [ "$ok" = "1" ]; then echo "BACKUP_VERIFIED=1"; else echo "BACKUP_VERIFIED=0"; fi
 """
 
 ENV_RESTART_SH = r"""
@@ -67,7 +84,7 @@ grep -q '^COURIER_PASSWORD=' .env || upsert COURIER_PASSWORD "$(openssl rand -ba
 upsert SESSION_TTL_SECONDS 28800
 upsert COOKIE_SECURE 0
 upsert REFLEXID_DEPLOY_VERSION __VERSION__
-echo "ENV_UPDATED (账号密码已在服务器端生成写入 .env，未回显)"
+echo "ENV_UPDATED (账号密码服务器端生成写入 .env，未回显)"
 find backend/product -name '__pycache__' -type d -exec rm -rf {} + 2>/dev/null || true
 systemctl daemon-reload
 systemctl restart reflexid
@@ -88,10 +105,9 @@ echo "TASKS_NOAUTH=$(curl -s -o /dev/null -w '%{http_code}' $BASE/api/tasks)"
 AC=$(mktemp)
 echo "ADMIN_LOGIN=$(curl -s -o /dev/null -w '%{http_code}' -c "$AC" -H 'Content-Type: application/json' -d "{\"username\":\"$AU\",\"password\":\"$AP\"}" $BASE/api/auth/login)"
 echo "ADMIN_ME=$(curl -s -b "$AC" $BASE/api/auth/me)"
-echo "ADMIN_TASKS_CODE=$(curl -s -o /dev/null -w '%{http_code}' -b "$AC" $BASE/api/tasks)"
+echo "ADMIN_DIAG=$(curl -s -b "$AC" $BASE/api/admin/diagnostics)"
 CC=$(mktemp)
 echo "COURIER_LOGIN=$(curl -s -o /dev/null -w '%{http_code}' -c "$CC" -H 'Content-Type: application/json' -d "{\"username\":\"$CU\",\"password\":\"$CP\"}" $BASE/api/auth/login)"
-echo "COURIER_ME=$(curl -s -b "$CC" $BASE/api/auth/me)"
 echo "COURIER_TASKS=$(curl -s -b "$CC" $BASE/api/tasks)"
 echo "LOGOUT=$(curl -s -o /dev/null -w '%{http_code}' -b "$AC" -X POST $BASE/api/auth/logout)"
 echo "ME_AFTER_LOGOUT=$(curl -s -o /dev/null -w '%{http_code}' -b "$AC" $BASE/api/auth/me)"
@@ -103,8 +119,10 @@ rm -f "$AC" "$CC"
 echo "VERIFY_DONE"
 """
 
+# 回滚只认 predeploy 快照
 ROLLBACK_SH = r"""
 set -e
+echo "ROLLBACK_KIND=predeploy"
 APP=/opt/reflexid/app
 systemctl stop reflexid
 tar xzf __APPTAR__ -C /opt/reflexid
@@ -136,10 +154,19 @@ def _run(client, script: str) -> tuple[int, str, str]:
     return rc, out, err
 
 
+def _parse_kv(text: str) -> dict:
+    data = {}
+    for line in text.splitlines():
+        if "=" in line:
+            k, v = line.split("=", 1)
+            data[k.strip()] = v.strip()
+    return data
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="ReflexID 现有 ECS 增量发布")
     ap.add_argument("--repo", default=os.getcwd())
-    ap.add_argument("--version", required=True, help="写��� REFLEXID_DEPLOY_VERSION 的版本串")
+    ap.add_argument("--version", required=True, help="写入 REFLEXID_DEPLOY_VERSION 的版本串")
     ap.add_argument("--apply", action="store_true", help="真实执行（默认只读预演）")
     args = ap.parse_args()
     repo = pathlib.Path(args.repo).resolve()
@@ -148,10 +175,9 @@ def main() -> int:
     print(f"目标版本: {args.version}  模式: {'APPLY(真实)' if args.apply else 'DRY-RUN(预演)'}")
     print("将同步文件:", len(FILE_LIST))
     for f in FILE_LIST:
-        ok = (repo / f).exists()
-        print(f"  - {f}  {'OK' if ok else 'MISSING!'}")
-    print("发布步骤: 备份应用+DB → 同步代码 → 写 .env(账号/版本) → 自动迁移 → 重启 → 验证 → 失败回滚")
-    print("安全: 不创建收费资源; 初始账号密码服务器端生成不回显; 日志脱敏")
+        print(f"  - {f}  {'OK' if (repo / f).exists() else 'MISSING!'}")
+    print("发布步骤: 双备份(app+DB)+sha256 → 发布前完整性校验(失败即中止) → 同步 → 写 .env(账号/版本) → 迁移 → 重启 → 验证 → 失败用 predeploy 回滚")
+    print("安全: 不创建收费资源; 初始账号密码服务器端生成不回显; 日志脱敏; postdeploy 快照禁止回滚")
     if not args.apply:
         print("\n[DRY-RUN] 未连接服务器、未改线上。加 --apply 才真实发布。")
         return 0
@@ -161,7 +187,7 @@ def main() -> int:
     port = int(os.environ.get("REFLEXID_SSH_PORT", "22"))
     pw = _ssh_password(repo)
     if not pw:
-        print("ERROR: 未找到 SSH 凭据（REFLEXID_SSH_PASS 或 .codeartsdoer/.ssh_pass）")
+        print("ERROR: 未找到 SSH 凭据")
         return 2
 
     log_dir = repo / "logs"
@@ -178,27 +204,34 @@ def main() -> int:
     client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
     client.connect(host, port=port, username=user, password=pw, timeout=30,
                    banner_timeout=30, auth_timeout=30)
+    backup = {}
     apptar = dbbk = ""
     try:
         rc, out, err = _run(client, BACKUP_SH)
         log("=== BACKUP ===\n" + out + (("\n[stderr] " + err) if err.strip() else ""))
-        if rc != 0:
-            log("BACKUP_FAILED rc=%d" % rc)
+        backup = _parse_kv(out)
+        if rc != 0 or backup.get("BACKUP_KIND") != "predeploy":
+            log("BACKUP_FAILED（含 DB_MISSING 或备份失败），中止")
             return 1
-        for line in out.splitlines():
-            if line.startswith("BACKUP_APP="):
-                apptar = line.split("=", 1)[1]
-            elif line.startswith("BACKUP_DB="):
-                dbbk = line.split("=", 1)[1]
-        log(f"apptar={apptar} dbbk={dbbk}")
+        apptar = backup["BACKUP_APP"]
+        dbbk = backup["BACKUP_DB"]
+        log(f"backup kind={backup['BACKUP_KIND']} app={apptar} db={dbbk} sha_app={backup.get('SHA_APP')} sha_db={backup.get('SHA_DB')} size_app={backup.get('SIZE_APP')} size_db={backup.get('SIZE_DB')} db_src={backup.get('DB_SRC')}")
+
+        verify_script = (VERIFY_BACKUP_SH
+                         .replace("__APPTAR__", apptar).replace("__DBBK__", dbbk)
+                         .replace("__SHA_APP__", backup.get("SHA_APP", ""))
+                         .replace("__SHA_DB__", backup.get("SHA_DB", "")))
+        rc, out, err = _run(client, verify_script)
+        log("=== VERIFY_BACKUP ===\n" + out.strip())
+        if "BACKUP_VERIFIED=1" not in out:
+            log("PRE_DEPLOY_BACKUP_INCOMPLETE → 中止，未覆盖线上")
+            return 1
 
         sftp = paramiko.SFTPClient.from_transport(client.get_transport())
         try:
             for f in FILE_LIST:
-                local = str(repo / f)
-                remote = f"{REMOTE_APP}/{f}"
-                sftp.put(local, remote)
-                log(f"PUT_OK {remote} {sftp.stat(remote).st_size}")
+                sftp.put(str(repo / f), f"{REMOTE_APP}/{f}")
+                log(f"PUT_OK {REMOTE_APP}/{f} {sftp.stat(f'{REMOTE_APP}/{f}').st_size}")
         finally:
             sftp.close()
 
@@ -225,7 +258,7 @@ def main() -> int:
     except Exception as exc:  # noqa: BLE001
         log("DEPLOY_ERROR: %s" % exc)
         if apptar and dbbk:
-            log("=== ROLLBACK ===")
+            log("=== ROLLBACK (predeploy) ===")
             rbs = ROLLBACK_SH.replace("__APPTAR__", apptar).replace("__DBBK__", dbbk)
             rc, out, err = _run(client, rbs)
             log(out + (("\n[stderr] " + err) if err.strip() else ""))

@@ -1,5 +1,7 @@
 # CodeArts 与 Skills 实践
 
+> 本期 DCS 阶段更新见 `docs/云服务与缓存接入与运维.md`：新增自定义 `reflexid-dcs-redis`（勘察/预演/报价/创建 dry-run，默认不创建）；`reflexid-ecs-deploy` 增补 `deploy.py` 双备份+发布前校验、`audit_version.py` 只读版本核对。区分：第三方 auto-deploy / 自定义 reflexid-ecs-deploy、reflexid-dcs-redis / 云数据库未接（RDS 未用，DCS 未购买）。
+
 记录本次需求理解、代码生成、测试、问题修复、Skills 调用与部署准备的真实过程；**不虚构任何 Skill、执行记录或云服务接入**。
 
 ## 1. 需求理解
