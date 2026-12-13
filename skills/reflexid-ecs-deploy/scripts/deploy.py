@@ -48,7 +48,8 @@ mkdir -p "$BK"
 APPTAR="$BK/app-${TS}-predeploy.tar.gz"
 DBBK="$BK/reflexid-db-${TS}.db"
 tar czf "$APPTAR" -C /opt/reflexid app
-if [ -f "$APP/data/reflexid.db" ]; then cp "$APP/data/reflexid.db" "$DBBK"; fi
+DBF="$APP/data/reflexid.db"; [ -f "$DBF" ] || DBF="/opt/reflexid/data/reflexid.db"
+if [ -f "$DBF" ]; then cp "$DBF" "$DBBK"; echo "DB_SRC=$DBF"; fi
 echo "BACKUP_APP=$APPTAR"
 echo "BACKUP_DB=$DBBK"
 sha256sum "$APPTAR"
@@ -107,7 +108,9 @@ set -e
 APP=/opt/reflexid/app
 systemctl stop reflexid
 tar xzf __APPTAR__ -C /opt/reflexid
-if [ -f __DBBK__ ] && [ -s __DBBK__ ]; then cp __DBBK__ "$APP/data/reflexid.db"; fi
+if [ -f __DBBK__ ] && [ -s __DBBK__ ]; then
+  DBF="$APP/data/reflexid.db"; [ -f "$DBF" ] || DBF="/opt/reflexid/data/reflexid.db"; cp __DBBK__ "$DBF"
+fi
 systemctl daemon-reload
 systemctl start reflexid
 sleep 5
