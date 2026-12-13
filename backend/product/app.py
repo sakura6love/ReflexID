@@ -65,6 +65,20 @@ def _deploy_version() -> str:
 
 _scan_lock = asyncio.Lock()
 
+# 最近一次真实推理耗时（缓存命中不更新，避免伪造）
+_last_infer_ms: int | None = None
+_last_infer_at: str | None = None
+
+PREPROCESS_VERSION = os.environ.get("REFLEXID_PREPROCESS_VERSION", "v1")
+
+
+def roi_token(region_tuple) -> str:
+    """ROI 归一化令牌：空→full，否则 x_y_w_h。"""
+    if not region_tuple:
+        return "full"
+    x, y, w, h = region_tuple
+    return f"{x}_{y}_{w}_{h}"
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -185,23 +199,41 @@ def capture_image(task_id: str, capture_id: str, kind: str = "orig",
 
 @app.get("/api/admin/diagnostics")
 def admin_diagnostics(user: dict = Depends(auth.require_admin)):
-    """连接诊断（仅管理员），脱敏：仅返回后端类型/连通性，不含密码或完整连接串。"""
-    diagnostics = {"deploy_version": _deploy_version(), "db": {}, "cache": {}}
+    """云服务状态诊断（仅管理员）。全部真实运行数据，脱敏：不含密码/完整连接串。"""
+    diagnostics: dict = {"deploy_version": _deploy_version()}
     try:
         engine = db.get_engine()
         with db.conn() as connection:
             db.count_tasks(connection)
+        diagnostics["db_backend"] = engine.dialect.name
+        diagnostics["db_connected"] = True
         diagnostics["db"] = {"backend": engine.dialect.name, "connected": True}
     except Exception as exc:  # noqa: BLE001
+        diagnostics["db_backend"] = None
+        diagnostics["db_connected"] = False
         diagnostics["db"] = {"backend": None, "connected": False, "error": type(exc).__name__}
+    redis_configured = bool((os.environ.get("REDIS_URL") or "").strip())
     try:
         cache = session_cache.get_cache()
         cache.set("rx:diag", "1", 30)
         ok = cache.get("rx:diag") == "1"
-        diagnostics["cache"] = {"backend": cache.backend(), "connected": bool(ok)}
+        backend = cache.backend()
+        diagnostics["cache"] = {"backend": backend, "connected": bool(ok)}
+        diagnostics["redis_status"] = {"backend": backend, "connected": bool(ok and backend == "redis")}
     except Exception as exc:  # noqa: BLE001
         diagnostics["cache"] = {"backend": None, "connected": False, "error": type(exc).__name__}
-    diagnostics["redis_configured"] = bool((os.environ.get("REDIS_URL") or "").strip())
+        diagnostics["redis_status"] = {"backend": None, "connected": False, "error": type(exc).__name__}
+    diagnostics["redis_configured"] = redis_configured
+    try:
+        stats = session_cache.cache_stats()
+        diagnostics["cache_hits"] = int(stats.get("hits", 0))
+        diagnostics["cache_misses"] = int(stats.get("misses", 0))
+    except Exception:  # noqa: BLE001
+        diagnostics["cache_hits"] = 0
+        diagnostics["cache_misses"] = 0
+    diagnostics["ocr"] = {"det": DET_MODEL, "rec": REC_MODEL}
+    diagnostics["last_infer_ms"] = _last_infer_ms
+    diagnostics["last_infer_at"] = _last_infer_at
     return diagnostics
 
 
@@ -402,8 +434,15 @@ async def upload_capture(
     started = time.time()
     orientations = (0, 90, 180, 270) if server_mode == "single" else (0,)
     img_hash = hashlib.sha256(data).hexdigest()
-    done_key = f"rx:done:{task_id}:{item_key}:{img_hash}"
-    # 重复提交控制：已成功提交过的同一张图在短期 TTL 内直接拒绝（取消/丢弃不会落标记）
+    model_version = f"{DET_MODEL}+{REC_MODEL}"
+    # 8 维隔离：user+task+item+mode+roi+preprocess_version+model_version+img_hash
+    mode_token = server_mode
+    roi_token_val = roi_token(region_tuple)
+    preprocess_version = PREPROCESS_VERSION
+    done_key = session_cache.dedupe_key(
+        user["id"], task_id, item_key, mode_token, roi_token_val, preprocess_version, model_version, img_hash
+    )
+    # 重复提交控制：同用户/任务/图片/模型在短期 TTL 内重复提交直接拒绝（取消/丢弃不落标记）
     try:
         if session_cache.get_cache().get(done_key):
             return JSONResponse(status_code=409, content={
@@ -411,8 +450,10 @@ async def upload_capture(
             })
     except Exception:  # noqa: BLE001 - 缓存不可用时不阻断正常上传
         pass
-    # 短期结果缓存：同一张图在 TTL 内复用识别结果，避免重复推理（异常一律降级为实时识别）
-    cache_key = f"rx:ocr:{img_hash}"
+    # 短期结果缓存：同用户/任务/图片/模型在 TTL 内复用识别结果，避免重复推理
+    cache_key = session_cache.ocr_key(
+        user["id"], task_id, item_key, mode_token, roi_token_val, preprocess_version, model_version, img_hash
+    )
     result = None
     try:
         result = session_cache.cache_get(cache_key)
@@ -420,6 +461,10 @@ async def upload_capture(
         result = None
     if not isinstance(result, dict):
         result = await run_in_threadpool(recognize, img, region_tuple, orientations, server_mode)
+        # 真实推理后记录最近一次耗时（缓存命中分支不更新，避免伪造）
+        global _last_infer_ms, _last_infer_at
+        _last_infer_ms = int(result.get("elapsed_ms", 0))
+        _last_infer_at = db.now_iso()
         try:
             session_cache.cache_set(cache_key, result, ttl=300)
         except Exception:  # noqa: BLE001 - 缓存失败不影响持久化
@@ -514,7 +559,7 @@ async def upload_capture(
 
     try:
         session_cache.get_cache().set(done_key, "1", ttl=600)
-        session_cache.put_capture_session(task_id, item_key, {"state": "captured", "img_hash": img_hash})
+        session_cache.put_capture_session(user["id"], task_id, item_key, {"state": "captured", "img_hash": img_hash})
     except Exception:  # noqa: BLE001 - 缓存标记失败不影响已持久化结果
         pass
 

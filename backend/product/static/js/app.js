@@ -300,7 +300,7 @@ function renderCapture() {
         </div>
         <button class="shutter" id="shutter" data-action="shoot" aria-label="拍摄"></button>
         <div class="cam-side right">
-          <span class="small" id="scanState" style="opacity:.7">正在寻找 SN</span>
+          <span class="small" id="scanState" style="opacity:.92">正在寻找 SN</span>
           <button class="cam-mini-btn" data-action="leave-capture">完成</button>
         </div>
       </div>
@@ -609,11 +609,14 @@ async function pickItemSheet() {
   });
 }
 
-/* 更多菜单：诊断面板 + 系统相机/相册降级入口（诊断弱化到此处，主区不再直达） */
+/* 更多菜单：诊断面板 + 系统相机/相册降级入口 + （仅管理员）云服务状态 */
 function openCaptureMoreSheet() {
+  const isAdmin = !!(state.user && state.user.role === "admin");
+  const statusBtn = isAdmin ? `<button class="btn ghost wide" data-more="status">云服务状态</button>` : "";
   const sheet = openSheet(`
     <h3>更多</h3>
     <div style="display:grid;gap:8px">
+      ${statusBtn}
       <button class="btn ghost wide" data-more="diag">诊断面板</button>
       <label class="btn ghost wide" for="photoInput" style="cursor:pointer;justify-content:center">${icons.scan} 系统相机拍摄</label>
       <label class="btn ghost wide" for="photoInputLib" style="cursor:pointer;justify-content:center">从相册选择</label>
@@ -622,12 +625,53 @@ function openCaptureMoreSheet() {
       <div id="photoResult"></div>
     </div>
     <div class="sheet-actions"><button class="btn primary" data-more="close">完成</button></div>`);
+  if (isAdmin) {
+    const sb = sheet.querySelector('[data-more="status"]');
+    if (sb) sb.onclick = () => { closeSheet(); openCloudStatusSheet(); };
+  }
   sheet.querySelector('[data-more="diag"]').onclick = () => {
     const d = $("#camDiag");
     if (d) d.hidden = !d.hidden;
     closeSheet();
   };
   sheet.querySelector('[data-more="close"]').onclick = () => closeSheet();
+}
+
+/* 管理员云服务状态弹层：全部指标来自 /api/admin/diagnostics 真实运行数据 */
+async function openCloudStatusSheet() {
+  const sheet = openSheet(`
+    <h3>云服务状态</h3>
+    <div class="status-body" id="statusBody">加载中…</div>
+    <div class="sheet-actions">
+      <button class="btn ghost" id="statusRefresh">刷新</button>
+      <button class="btn primary" data-more="close">完成</button>
+    </div>`);
+  const body = sheet.querySelector("#statusBody");
+  const cell = (label, val, cls) => `<div class="status-cell ${cls || ""}"><span class="status-k">${label}</span><span class="status-v">${val}</span></div>`;
+  const render = async () => {
+    try {
+      const d = await api.get("/api/admin/diagnostics");
+      const redis = d.redis_status || {};
+      const redisOk = redis.backend === "redis" && redis.connected;
+      const redisText = redisOk ? "已连接 DCS" : "未连接（内存降级）";
+      const infer = d.last_infer_ms != null ? `${d.last_infer_ms} ms（${d.last_infer_at || ""}）` : "未知";
+      body.innerHTML = `<div class="status-grid">
+        ${cell("数据库", `${d.db_backend || "—"}${d.db_connected ? "（已连接）" : "（异常）"}`, d.db_connected ? "ok" : "bad")}
+        ${cell("Redis", redisText, redisOk ? "ok" : "warn")}
+        ${cell("缓存命中", `命中 ${d.cache_hits ?? 0} / 未命中 ${d.cache_misses ?? 0}`)}
+        ${cell("OCR 模型", `${(d.ocr && d.ocr.det) || "—"}<br>${(d.ocr && d.ocr.rec) || ""}`)}
+        ${cell("部署版本", d.deploy_version || "—")}
+        ${cell("最近推理耗时", infer, (d.last_infer_ms != null && d.last_infer_ms > 15000) ? "warn" : "")}
+      </div>
+      <div class="status-foot">刷新时间 ${new Date().toLocaleTimeString()}</div>`;
+    } catch (err) {
+      body.textContent = (err && err.message) ? err.message : "加载失败";
+    }
+  };
+  const rf = sheet.querySelector("#statusRefresh");
+  if (rf) rf.onclick = render;
+  sheet.querySelector('[data-more="close"]').onclick = () => closeSheet();
+  await render();
 }
 
 /* ------------------------------------------------------------------ 核验页 */
