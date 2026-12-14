@@ -111,7 +111,9 @@ echo "ADMIN_DIAG=$(curl -s -b "$AC" $BASE/api/admin/diagnostics)"
 CC=$(mktemp)
 echo "COURIER_LOGIN=$(curl -s -o /dev/null -w '%{http_code}' -c "$CC" -H 'Content-Type: application/json' -d "{\"username\":\"$CU\",\"password\":\"$CP\"}" $BASE/api/auth/login)"
 echo "COURIER_TASKS=$(curl -s -b "$CC" $BASE/api/tasks)"
-echo "LOGOUT=$(curl -s -o /dev/null -w '%{http_code}' -b "$AC" -X POST $BASE/api/auth/logout)"
+CSRF=$(awk '$6=="rx_csrf"{print $7}' "$AC")
+echo "CSRF_PRESENT=$([ -n "$CSRF" ] && echo yes || echo no)"
+echo "LOGOUT=$(curl -s -o /dev/null -w '%{http_code}' -b "$AC" -H "X-CSRF-Token: $CSRF" -X POST $BASE/api/auth/logout)"
 echo "ME_AFTER_LOGOUT=$(curl -s -o /dev/null -w '%{http_code}' -b "$AC" $BASE/api/auth/me)"
 echo "LOGIN_PAGE=$(curl -s -o /dev/null -w '%{http_code}' $BASE/static/login.html)"
 echo "ROOT_VERSION=$(curl -s $BASE/ | grep -oE 'app\.(css|js)\?v=[^"'\'' ]*' | head -2 | tr '\n' ' ')"
