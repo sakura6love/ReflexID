@@ -66,4 +66,11 @@ dataset/eval_device1/dir_corrected/
 dataset/eval_device1/run_*/
 dataset/eval_device1/dir_record/crops/
 dataset/eval_device1/**/inputs/
-dataset/thumbnails/dataset/eval_device1/thumbnails/
+dataset/thumbnails/
+dataset/eval_device1/thumbnails/
+dataset/eval_device1/stage*.png
+logs/*-20*.json
+.security/
+scripts/_*.py
+scripts/_ui_accept_fixture.html
+scripts/redis_check*.py

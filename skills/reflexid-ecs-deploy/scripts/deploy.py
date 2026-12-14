@@ -27,6 +27,8 @@ FILE_LIST = [
     "backend/product/app.py",
     "backend/product/db.py",
     "backend/product/auth.py",
+    "backend/product/decide.py",
+    "backend/product/scanner.py",
     "backend/product/session_cache.py",
     "backend/product/static/css/app.css",
     "backend/product/static/js/app.js",

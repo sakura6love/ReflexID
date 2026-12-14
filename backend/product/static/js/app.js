@@ -1,4 +1,4 @@
-import { api } from "./api.js";
+import { api, csrfToken } from "./api.js";
 import { $, $$, esc, icons, relTime, toast, openSheet, closeSheet, showLoading, arrowSvg } from "./ui.js";
 
 // camera.js 跟随入口资源版本，避免手机命中旧缓存（黑屏相关修复必须随新版本生效）。
@@ -40,6 +40,11 @@ function setView(name, options = {}) {
   document.body.classList.toggle("cam-mode", name === "capture");
   const renderers = { capture: renderCapture, home: renderHome, tasks: renderTasks, verify: renderVerify, report: renderReport };
   if (renderers[name]) guardRender(name, renderers[name]);
+  if (name === "tasks") {
+    loadTasks().then(() => {
+      if (state.view === "tasks") renderTasks();
+    }).catch(error => toast(error.message, "err"));
+  }
   if (!options.silent) window.scrollTo({ top: 0 });
 }
 
@@ -80,26 +85,32 @@ async function refreshEngine() {
 
 /* ------------------------------------------------------------------ 首页 */
 
+function deviceIcon(category) {
+  const path = category.includes("手机") ? "M8 3h8q2 0 2 2v14q0 2-2 2H8q-2 0-2-2V5q0-2 2-2ZM11 18h2"
+    : category.includes("笔记本") ? "M4 16V6q0-1 1-1h14q1 0 1 1v10M2 16h20l-2 3H4zM10 9l-2 2 2 2m4-4 2 2-2 2"
+    : "M5 3h14v18H5ZM5 8h14M8 5.5h1M16 14a4 4 0 1 1-8 0 4 4 0 1 1 8 0";
+  return `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`;
+}
+
 function renderHome() {
   const container = $("#view-home");
   if (!state.templates.length) {
     container.innerHTML = `<div class="skeleton" style="height:120px;margin-bottom:14px"></div>
       <div class="skeleton" style="height:120px"></div>`;
   } else {
+    const previousModel = $("#deviceModel")?.value || "";
     const cards = state.templates
       .map((tpl) => {
         const active = state.selectedTemplate === tpl.key;
         const badge = tpl.policy && tpl.policy.coframe_required
           ? `<span class="chip warn">需同框</span>`
           : `<span class="chip ok">可分拍</span>`;
-        return `<button class="tpl ${active ? "is-selected" : ""}" data-action="pick-template" data-key="${esc(tpl.key)}">
+        return `<button aria-pressed="${active}" class="tpl ${active ? "is-selected" : ""}" data-action="pick-template" data-key="${esc(tpl.key)}">
           <div class="tpl-top">
-            <span class="tpl-name">${esc(tpl.name)}</span>
+            <span class="device-art">${deviceIcon(tpl.category)}</span><span class="tpl-name">${esc(tpl.name)}</span>
             <span class="tpl-check"></span>
           </div>
           <div class="tpl-meta">
-            <span class="chip">${esc(tpl.region)}</span>
-            <span class="chip">${esc(tpl.category)}</span>
             <span class="chip">${esc(tpl.delivery)}</span>
             ${badge}
           </div>
@@ -108,29 +119,24 @@ function renderHome() {
       })
       .join("");
     container.innerHTML = `
-      <p class="eyebrow">Step 1 · 规则模板</p>
-      <h1 class="page-title">先选规则，再开始拍</h1>
-      <p class="page-sub">不同地区、品类、配送方式要求的材料不同。选错模板会导致白拍。</p>
+      ${state.task && state.task.decision?.status !== "pass" ? `<button class="resume-task" data-action="goto" data-nav="verify">
+        <span>继续上次任务<strong>${esc(state.task.task.template_name)}</strong></span>
+        <span>已采 ${state.task.progress.done} / ${state.task.progress.total}　›</span></button>` : ""}
+      <p class="eyebrow">新建任务 · 规则模板</p>
+      <h1 class="page-title">今天配送什么？</h1>
+      <p class="page-sub">选择与订单匹配的采集方案</p>
       <div class="tpl-list">${cards}</div>
       <div class="card">
         <div class="card-head"><span class="card-title">设备信息（选填）</span><span class="card-note">仅用于报告标注</span></div>
         <div class="field" style="margin-top:0">
           <label for="deviceModel">型号</label>
-          <input class="input" id="deviceModel" placeholder="例如 ThinkPad E14 Gen5" autocomplete="off" />
+          <input class="input" id="deviceModel" value="${esc(previousModel)}" placeholder="例如 ThinkPad E14 Gen5" autocomplete="off" />
         </div>
         <button class="btn primary wide" style="margin-top:16px" data-action="create-task">
-          ${icons.scan} 生成采集清单
+          ${icons.scan} 生成清单并开始拍摄
         </button>
       </div>
-      <div class="card tight" style="margin-top:14px">
-        <div class="row between">
-          <span class="small muted">拍摄前提示</span>
-          <span class="chip">v1.0</span>
-        </div>
-        <p class="small muted" style="margin:10px 0 0;line-height:1.65">
-          手机浏览器需要 <b>HTTPS</b> 才能实时调用摄像头；HTTP 下仍可用「拍照预检」完成上传与诊断。
-        </p>
-      </div>`;
+      <p class="small muted">示例模板仅用于预检，请以订单实际要求为准。</p>`;
   }
 }
 
@@ -144,7 +150,7 @@ async function createTask() {
   try {
     const res = await api.post("/api/tasks", { template_key: key, device_model: model });
     await loadTask(res.task_id);
-    toast("采集清单已生成，直接开始拍第一项", "ok");
+
     // 建完就进拍摄页，少一步点击：演示和现场采集都是「立即可拍」更顺
     setView("capture");
   } catch (error) {
@@ -184,7 +190,7 @@ function renderTasks() {
         : decided === "review"
         ? `<span class="chip warn">待补齐</span>`
         : `<span class="chip">采集中</span>`;
-      return `<button class="task-card" data-action="open-task" data-id="${esc(task.id)}">
+      return `<article class="task-entry"><button class="task-card" data-action="open-task" data-id="${esc(task.id)}">
         <div class="card">
           <div class="task-title-row">
             <div>
@@ -198,14 +204,23 @@ function renderTasks() {
             <span class="progress-num">${task.captured}/${task.required_total}</span>
           </div>
         </div>
-      </button>`;
+      </button><button class="remove-task" data-action="delete-task" data-id="${esc(task.id)}">删除任务</button></article>`;
     })
     .join("");
   container.innerHTML = `
     <p class="eyebrow">Step 2 · 任务清单</p>
-    <h1 class="page-title">今天的核验任务</h1>
+    <h1 class="page-title">配送任务</h1>
     <p class="page-sub">按任务逐台采集，材料齐全后再提交官方审核。</p>
     <div style="display:grid;gap:12px">${cards}</div>`;
+}
+
+async function refreshEvidence(taskId) {
+  await api.post(`/api/tasks/${taskId}/decide`, {});
+  const updated = await api.get(`/api/tasks/${taskId}`);
+  if (state.task?.task.id !== taskId) return;
+  state.task = updated;
+  if (state.view === "report") renderReport();
+  if (state.view === "verify") renderVerify();
 }
 
 async function loadTask(taskId) {
@@ -261,7 +276,7 @@ function renderCapture() {
       <div class="cam-stage" id="camStage">
         <video class="cam-video" id="camVideo" playsinline muted autoplay></video>
         <canvas class="cam-canvas" id="camCanvas"></canvas>
-        <div class="guide-frame" id="guideFrame"><i></i></div>
+
 
         <div class="cam-top">
           <button class="icon-btn" data-action="leave-capture" aria-label="关闭">${icons.close}</button>
@@ -353,12 +368,12 @@ function photoFallbackHtml(task, item, reason = "") {
 async function startCamera(mode) {
   const video = $("#camVideo");
   const canvas = $("#camCanvas");
-  if (!video || !canvas) return;
+  if (state.view !== "capture" || !video || !canvas) return;
   teardownCamera();
   const camera = new GuidanceCamera({
     video,
     canvas,
-    onState: ({ hint, metrics, quiet, diagnostics }) => updateHint(hint, metrics, quiet, diagnostics),
+    onState: ({ hint, metrics, quiet, diagnostics }) => state.camera === camera && updateHint(hint, metrics, quiet, diagnostics),
     onScan: (data) => {
       // 识别段数仅在诊断展示，主界面 scanState 由引导状态驱动
       if (data && Array.isArray(data.detections)) state.recognizedTextCount = data.detections.length;
@@ -366,10 +381,14 @@ async function startCamera(mode) {
     onError: (error) => toast(error.message, "err"),
   });
   camera.setMode(mode);
-  camera.setItemHint(currentItem().hint || currentItem().label || "");
+  camera.setItemHint(currentItem().item_key);
+  state.camera = camera;
   try {
     await camera.start();
-    state.camera = camera;
+    if (state.camera !== camera || state.view !== "capture") {
+      camera.stop();
+      return;
+    }
     const torchable = await camera.hasTorch();
     if (!torchable) {
       const btn = document.querySelector('[data-action="toggle-torch"]');
@@ -439,10 +458,9 @@ function updateHint(hint, metrics, quiet, diagnostics) {
     icon.innerHTML = hint.arrow !== undefined ? arrowSvg(hint.arrow) : HINT_ICONS[hint.icon] || icons.scan;
   }
   $("#hintTitle").textContent = hint.title;
-  $("#hintSub").textContent = hint.sn ? `已读到 ${hint.sn}` : (hint.sub || "");
+  $("#hintSub").textContent = hint.sub || "";
 
-  const frame = $("#guideFrame");
-  if (frame) frame.classList.toggle("is-ready", !!hint.ready);
+
   const shutter = $("#shutter");
   if (shutter) shutter.classList.toggle("armed", !!hint.ready);
 
@@ -461,7 +479,7 @@ function updateHint(hint, metrics, quiet, diagnostics) {
   applyMeter("meterSharp", status.sharpness_level, status.sharpness_color);
 
   const ss = $("#scanState");
-  if (ss) ss.textContent = SCAN_STATE_TEXT[hint.code] || "正在寻找 SN";
+  if (ss) ss.textContent = hint.ready ? "可以拍摄" : hint.code === "overview" ? "同框取景" : hint.code === "attr" ? "辅助材料" : SCAN_STATE_TEXT[hint.code] || "调整画面";
 
   const diag = $("#camDiag");
   if (diag) {
@@ -504,7 +522,7 @@ async function shoot() {
   sheet.querySelector('[data-action="cancel-shot"]').onclick = () => {
     controller.abort();
     closeSheet();
-    toast("已停止等待；服务端在写库前会丢弃本次上传");
+    toast("已停止等待，请在清单核对保存状态");
   };
   try {
     const blob = await state.camera.captureBlob();
@@ -515,12 +533,14 @@ async function shoot() {
     form.append("file", blob, "capture.jpg");
     const resp = await fetch(`/api/tasks/${state.task.task.id}/captures`, {
       method: "POST", body: form, signal: controller.signal,
+      credentials: "same-origin", headers: { "X-CSRF-Token": csrfToken() },
     });
     if (!resp.ok) {
-      const text = await resp.text();
-      throw new Error(text || `上传失败 (${resp.status})`);
+      const failure = await resp.json().catch(() => ({}));
+      throw new Error(failure.detail || `上传失败 (${resp.status})`);
     }
     const data = await resp.json();
+    await refreshEvidence(state.task.task.id);
     state.lastCapture = data;
     closeSheet();
     showResultSheet(data, item);
@@ -536,11 +556,28 @@ async function shoot() {
   }
 }
 
+function captureMessage(item, data) {
+  const quality = data.quality || {};
+  const verdict = quality.verdict || {};
+  if (verdict.level === "bad") {
+    if (verdict.issues?.includes("glare")) return "侧移手机，让亮斑离开文字后重拍";
+    if (verdict.issues?.includes("too_dark")) return "移到侧光处，避开手和手机的阴影后重拍";
+    return "靠稳手肘，等文字清晰后重拍";
+  }
+  if (item.kind === "attr") return "请核对屏幕内容和设备边缘是否完整";
+  if (item.kind === "coframe") return quality.coframe?.both_found
+    ? "找到两处标识，请在核验页对照原图确认" : "把两个标签朝向镜头，靠近到两处文字都清楚";
+  if (data.result?.status === "review") return "识别不确定，请核对原图后录入或重拍";
+  if (!data.result?.plausible) return "未找到可靠序列号，请只对准 SN 一行重拍";
+  return "对照原图检查易混字符，如 0 和 O、5 和 S";
+}
+
 function showResultSheet(data, item) {
   const result = data.result || {};
   const quality = data.quality || {};
   const verdict = quality.verdict || {};
-  const sn = result.predicted_sn;
+  const sn = result.status === "ok" && result.plausible !== false ? result.predicted_sn : "";
+  const message = captureMessage(item, data);
   const candidates = (result.candidates || []).slice(0, 3);
   const candHtml = candidates.length
     ? `<div class="cand-list">${candidates
@@ -557,17 +594,12 @@ function showResultSheet(data, item) {
       <span class="chip mono">${result.orientation || 0}°</span>
       <span class="chip">${result.elapsed_ms || 0} ms</span>
     </div>
-    <div class="sn-read ${sn ? "" : "none"} ${verdict.level === "bad" ? "weak" : ""}">${sn ? esc(sn) : "未识别到 SN"}</div>
-    ${sn ? "" : `<p class="small muted" style="margin:0">可以重拍，或先保存让核验页提示补齐。</p>`}
-    ${candHtml}
-    ${
-      quality.facts && quality.facts.message
-        ? `<p class="small muted" style="margin:12px 0 0">${esc(quality.facts.message)}</p>`
-        : ""
-    }
+    ${item.kind === "sn" && sn ? `<div class="sn-read">${esc(sn)}</div>` : ""}
+    <p>${esc(message)}</p>
+    ${item.kind === "sn" && !sn ? candHtml : ""}
     <div class="sheet-actions">
       <button class="btn ghost" data-action="retake">重拍</button>
-      <button class="btn primary" data-action="accept-capture">${sn ? "采用这张" : "仍然保存"}</button>
+      <button class="btn primary" data-action="accept-capture">查看核验</button>
     </div>`;
   const sheet = openSheet(body);
   sheet.querySelector('[data-action="retake"]').onclick = () => {
@@ -579,7 +611,7 @@ function showResultSheet(data, item) {
     await loadTask(state.task.task.id);
     teardownCamera();
     setView("verify");
-    toast(sn ? `已保存：${sn}` : "已保存，核验时会提示补齐", sn ? "ok" : "");
+
   };
 }
 
@@ -676,6 +708,84 @@ async function openCloudStatusSheet() {
 
 /* ------------------------------------------------------------------ 核验页 */
 
+function itemBadge(item, cap) {
+  if (!cap) return `<span class="chip">${item.required ? "待补拍" : "选拍"}</span>`;
+  const manual = cap.manual;
+  const result = cap.result;
+  const warn = (text) => `<span class="chip warn">${esc(text)}</span>`;
+  if (cap.quality?.verdict?.level === "bad") return warn("质量不足");
+  if (manual?.action === "reject") return warn("已判废");
+  if (item.kind === "coframe" && cap.quality?.coframe?.both_found && manual?.action === "coframe") return '<span class="chip ok">已核对同框</span>';
+  if (item.kind === "coframe") return warn(cap.quality?.coframe?.both_found ? "待核对身份" : "未找到两处标识");
+  if (item.kind !== "sn") return '<span class="chip ok">已拍摄</span>';
+  if (manual?.action === "correct") return `<span class="chip ok">人工 · ${esc(manual.corrected_sn)}</span>`;
+  if (result?.status !== "ok" || result.plausible === false || !result.predicted_sn) return warn("未识别");
+  return `<span class="chip ok">${esc(manual?.corrected_sn || result.predicted_sn)}</span>`;
+}
+
+function reviewCardHtml(task) {
+  const items = (task.items || []).filter((item) => ["sn", "coframe"].includes(item.kind));
+  if (!items.length) return "";
+  const capsByItem = {};
+  (task.captures || []).forEach((c) => { (capsByItem[c.item_key] = capsByItem[c.item_key] || []).push(c); });
+  const rows = items.map((item) => {
+    const caps = capsByItem[item.item_key] || [];
+    const cap = caps[caps.length - 1];
+    if (!cap || !cap.result) {
+      return `<div class="small muted">${esc(item.label)}：暂无可用采集</div>`;
+    }
+    if (item.kind === "coframe" || cap.quality?.verdict?.level === "bad") {
+      const eligible = cap.quality?.verdict?.level !== "bad" && cap.quality?.coframe?.both_found;
+      return `<div class="review-row">
+        <strong>${esc(item.label)}</strong>
+        <a target="_blank" rel="noopener" href="${esc(cap.image_url)}"><img alt="查看完整原图" style="width:100%;max-height:240px;object-fit:contain" src="${esc(cap.thumb_url)}"></a>
+        ${itemBadge(item, cap)}
+        ${!eligible ? `<button class="btn ghost" data-action="shoot-item" data-item="${esc(item.item_key)}">重新拍摄</button>`
+          : cap.manual?.action === "coframe" ? "" : `<button class="btn primary" data-action="review-coframe" data-cap="${esc(cap.id)}">核对包装与机身</button>`}
+      </div>`;
+    }
+    const pred = cap.result.predicted_sn || "—";
+    const man = cap.manual
+      ? (cap.manual.action === "correct" ? `已修正为 ${cap.manual.corrected_sn || ""}` : cap.manual.action === "reject" ? "已判废" : "已确认")
+      : "未复核";
+    return `<div class="review-row">
+      <a href="${esc(cap.image_url)}" target="_blank" rel="noopener" class="review-photo">
+        <img src="${esc(cap.thumb_url)}" alt="查看原图"/>
+        <div><strong>${esc(item.label)}</strong><div class="mono">${esc(pred)}</div>
+          <span class="small" role="status" style="color:var(--accent)">${esc(man)}</span></div>
+        <span>原图 ↗</span>
+      </a>
+      <input class="input" id="review-${esc(cap.id)}" aria-label="${esc(item.label)}修正序列号" placeholder="如需修正，请输入完整 SN" autocomplete="off"/>
+      <div class="review-actions">
+        <button class="btn ghost" data-action="review-confirm" data-cap="${esc(cap.id)}">确认</button>
+        <button class="btn ghost" data-action="review-correct" data-cap="${esc(cap.id)}">修正</button>
+        <button class="btn ghost" data-action="review-reject" data-cap="${esc(cap.id)}">判废</button>
+      </div>
+    </div>`;
+  }).join("");
+  return `<div class="card"><div class="card-head"><span class="card-title">人工复核（对照原图）</span>
+    <span class="card-note">保留原始识别记录</span></div>
+    <div style="display:grid;gap:8px">${rows}</div></div>`;
+}
+
+async function submitReview(taskId, capId, action) {
+  try {
+    let sn = "";
+    if (action === "correct") {
+      const el = document.getElementById(`review-${capId}`);
+      sn = el ? el.value.trim() : "";
+      if (!sn) { toast("请填写修正后的 SN", "err"); return; }
+    }
+    await api.post(`/api/tasks/${taskId}/captures/${capId}/review`, { action, sn });
+    await refreshEvidence(taskId);
+    if (state.view !== "verify" || state.task?.task.id !== taskId) return;
+    renderVerify();
+    document.getElementById(`review-${capId}`)?.closest(".review-row")?.scrollIntoView({ block: "nearest" });
+  } catch (error) {
+    toast(error.message, "err");
+  }
+}
+
 function renderVerify() {
   const container = $("#view-verify");
   if (!state.task) {
@@ -697,17 +807,10 @@ function renderVerify() {
     .map((item) => {
       const caps = byItem[item.item_key] || [];
       const latest = caps[caps.length - 1];
-      const res = latest && latest.result;
+
       // 读到「字面上不像 SN」的乱码时不能当成 ok：那只是 OCR 的误识别，
       // 必须显示为需重拍，否则核验页会把乱码当成有效序列号。
-      const readOk = !!res && res.status === "ok" && res.plausible !== false && !!res.predicted_sn;
-      const level = res ? (readOk ? "ok" : "warn") : caps.length ? "warn" : "pending";
-      const statusChip =
-        level === "ok"
-          ? `<span class="chip ok">${esc(res.predicted_sn)}</span>`
-          : level === "warn"
-          ? `<span class="chip warn">${readOk ? esc(res.predicted_sn) : "需重拍"}</span>`
-          : `<span class="chip">待拍</span>`;
+      const statusChip = itemBadge(item, latest);
       const thumb = latest
         ? `<img src="${esc(latest.thumb_url)}" alt="" style="width:52px;height:52px;object-fit:cover;border-radius:10px;border:1px solid var(--line)" />`
         : `<div style="width:52px;height:52px;border-radius:10px;border:1px dashed var(--line);display:grid;place-items:center;color:var(--muted)">${icons.scan}</div>`;
@@ -761,22 +864,37 @@ function renderVerify() {
       </div>
       <div class="check-list">${checkRows || '<p class="small muted" style="margin:0">还没有运行核验</p>'}</div>
     </div>
+    ${reviewCardHtml(state.task)}
     <button class="btn primary wide" style="margin-top:14px" data-action="goto" data-nav="report">查看报告</button>`;
 }
 
 async function runDecide() {
   if (!state.task) return;
   try {
-    const decision = await api.post(`/api/tasks/${state.task.task.id}/decide`, {});
-    await loadTask(state.task.task.id);
-    renderVerify();
-    toast(decision.headline, decision.status === "pass" ? "ok" : decision.status === "fail" ? "err" : "");
+    await refreshEvidence(state.task.task.id);
+    $("#view-verify .verdict")?.scrollIntoView({ block: "center" });
   } catch (error) {
     toast(error.message, "err");
   }
 }
 
 /* ------------------------------------------------------------------ 报告页 */
+
+function serialComparison(items, current) {
+  const rows = items.filter(item => item.kind === "sn").map(item => {
+    const cap = current.get(item.item_key);
+    const usable = cap && cap.quality?.verdict?.level !== "bad" && cap.manual?.action !== "reject";
+    const serial = usable ? cap.manual?.corrected_sn || cap.result?.predicted_sn : "";
+    return { label: item.label, serial: serial || "" };
+  });
+  if (rows.length !== 2 || rows.some(row => !row.serial)) return "";
+  return rows.map((row, index) => {
+    const other = rows[1 - index].serial;
+    const digits = Array.from(row.serial, (char, pos) =>
+      char === other[pos] ? esc(char) : `<mark>${esc(char)}</mark>`).join("");
+    return `<div class="serial-line"><span>${esc(row.label)}</span><b>${digits}</b></div>`;
+  }).join("");
+}
 
 function renderReport() {
   const container = $("#view-report");
@@ -791,38 +909,38 @@ function renderReport() {
   const { task, captures, decision } = state.task;
   const status = decision ? decision.status : "review";
   const headline = decision ? decision.headline : "尚未核验";
-  const reasons = (decision && decision.reasons) || [];
-
-  const evidence = (captures || [])
-    .map(
-      (cap) => `<div class="evidence">
-        <img src="${esc(cap.thumb_url || cap.image_url)}" alt="" />
-        <span class="tag">${esc(cap.item_key)}</span>
-        <div class="cap"><span>${esc((state.task.items.find((i) => i.item_key === cap.item_key) || {}).label || cap.item_key)}</span>
-        <span class="mono">${cap.result && cap.result.predicted_sn ? esc(cap.result.predicted_sn) : "—"}</span></div>
-      </div>`
-    )
-    .join("");
-
-  const reasonHtml = reasons.length
-    ? `<div class="card">
-        <div class="card-head"><span class="card-title">需要处理的 ${reasons.length} 项</span></div>
-        <div style="display:grid;gap:10px">
-          ${reasons
-            .map(
-              (reason) => `<div class="check warn">
-                <div class="ic">!</div>
-                <div class="body">
-                  <div class="t">${esc(reason.label)}</div>
-                  <div class="d">${esc(reason.detail)}</div>
-                  ${reason.next_action ? `<div class="act">→ ${esc(reason.next_action)}</div>` : ""}
-                </div>
-              </div>`
-            )
-            .join("")}
-        </div>
-      </div>`
-    : "";
+  const items = state.task.items;
+  const current = new Map(captures.map(cap => [cap.item_key, cap]));
+  const required = items.filter(item => item.required);
+  const count = required.filter(item => current.has(item.item_key)).length;
+  const checks = decision?.checks || [];
+  const consistency = checks.find(check => check.key === "dual_consistency");
+  const independent = checks.find(check => check.key === "evidence_independence");
+  const rows = items.map(item => {
+    const cap = current.get(item.item_key);
+    const label = cap ? "重拍" : item.required ? "补拍" : "拍摄";
+    return `<div class="result-row"><div><strong>${esc(item.label)}</strong>
+      ${itemBadge(item, cap)}</div>
+      <button class="btn ghost" data-action="shoot-item" data-item="${esc(item.item_key)}">${label}</button></div>`;
+  }).join("");
+  const reportCard = `<div class="card">
+    <div class="card-head"><span class="card-title">预检报告</span><span class="card-note">必拍 ${count} / ${required.length}</span></div>
+    <div class="bar"><i style="width:${count * 100 / (required.length || 1)}%"></i></div>
+    ${rows}
+    <div class="comparison"><strong>SN 一致性</strong>
+      ${serialComparison(items, current)}
+      <p>${esc(consistency?.detail || (decision ? "等待两侧可用序列号" : "请先运行核验"))}</p>
+      ${independent ? esc(independent.detail) : ""}
+      <button class="btn ghost wide" data-action="goto" data-nav="verify">核对原图与序列号</button>
+    </div></div>`;
+  const evidence = [...captures].reverse().map(cap => {
+    const active = current.get(cap.item_key) === cap;
+    const label = items.find(item => item.item_key === cap.item_key)?.label || cap.item_key;
+    return `<a class="evidence" href="${esc(cap.image_url)}" target="_blank" rel="noopener">
+      <img src="${esc(cap.thumb_url || cap.image_url)}" alt="查看${esc(label)}原图"/>
+      <span class="tag">${active ? "当前" : "已替换"}</span>
+      <div class="cap">${esc(label)}</div></a>`;
+  }).join("");
 
   container.innerHTML = `
     <p class="eyebrow">Step 5 · 任务报告</p>
@@ -831,14 +949,14 @@ function renderReport() {
       task.created_at ? new Date(task.created_at.replace(" ", "T")).toLocaleString("zh-CN", { hour12: false }) : ""
     }</p>
     <div class="verdict ${status}">
-      <div class="label">${status === "pass" ? "材料齐全" : status === "fail" ? "存在不一致" : "需补齐"}</div>
+      <div class="label">${status === "pass" ? "材料齐全" : status === "fail" ? "存在不一致" : decision ? "需复核" : "待核验"}</div>
       <div class="head">${esc(headline)}</div>
       <div class="sub">${esc(task.device_model || "未填型号")}</div>
     </div>
-    ${reasonHtml}
+    ${reportCard}
     <div class="card">
       <div class="card-head"><span class="card-title">证据照片（${(captures || []).length}）</span>
-        <span class="card-note">原始照片，未修改</span></div>
+        <span class="card-note">点击查看原图</span></div>
       <div class="evidence-grid">${evidence || '<p class="small muted">还没有照片</p>'}</div>
     </div>
     <div class="card">
@@ -870,6 +988,7 @@ document.addEventListener("click", async (event) => {
   const action = trigger.dataset.action;
 
   if (action === "goto") {
+    closeSheet();
     setView(trigger.dataset.nav);
     return;
   }
@@ -880,6 +999,29 @@ document.addEventListener("click", async (event) => {
   }
   if (action === "create-task") {
     await createTask();
+    return;
+  }
+  if (action === "delete-task") {
+    const taskId = trigger.dataset.id;
+    const task = state.tasks.find(entry => entry.id === taskId);
+    if (!task || !window.confirm(`删除「${task.template_name}」及其采集记录？删除后无法恢复。`)) return;
+    trigger.disabled = true;
+    try {
+      const deletion = await api.del(`/api/tasks/${taskId}`);
+      state.tasks = state.tasks.filter(entry => entry.id !== taskId);
+      if (state.task?.task.id === taskId) {
+        state.task = null;
+        state.itemKey = null;
+        state.lastCapture = null;
+        $("#view-verify").replaceChildren();
+        $("#view-report").replaceChildren();
+      }
+      renderTasks();
+      toast(deletion.retained ? "任务已删除，部分图片文件未清理" : "已删除任务", "ok");
+    } catch (error) {
+      trigger.disabled = false;
+      toast(error.message, "err");
+    }
     return;
   }
   if (action === "open-task") {
@@ -899,6 +1041,19 @@ document.addEventListener("click", async (event) => {
   if (action === "leave-capture") {
     teardownCamera();
     setView("verify");
+    return;
+  }
+  if (action === "review-coframe") {
+    if (state.task && window.confirm("请对照原图，确认包装与机身同时入镜，两处标识分别属于包装和机身。确认后会记录本次人工核验。")) {
+      await submitReview(state.task.task.id, trigger.dataset.cap, "coframe");
+    }
+    return;
+  }
+  if (action === "review-confirm" || action === "review-correct" || action === "review-reject") {
+    if (state.task) {
+      await submitReview(state.task.task.id, trigger.dataset.cap,
+        action === "review-confirm" ? "confirm" : action === "review-correct" ? "correct" : "reject");
+    }
     return;
   }
   if (action === "switch-item" || action === "pick-item") {
@@ -939,35 +1094,24 @@ document.addEventListener("change", async (event) => {
   if (event.target.id !== "photoInput" && event.target.id !== "photoInputLib") return;
   const file = event.target.files && event.target.files[0];
   if (!file) return;
+  const taskId = state.task.task.id;
+  const item = currentItem();
   const holder = $("#photoResult");
   holder.innerHTML = `<div class="row" style="gap:8px"><span class="spinner"></span><span class="small muted">上传并识别中…</span></div>`;
   const form = new FormData();
   form.append("item_key", state.itemKey);
   form.append("mode", currentItem().kind === "coframe" ? "coframe" : "single");
-  form.append("file", await shrinkForUpload(file), "photo.jpg");
   try {
-    const data = await api.form(`/api/tasks/${state.task.task.id}/captures`, form);
+    form.append("file", await shrinkForUpload(file), "photo.jpg");
+    const data = await api.form(`/api/tasks/${taskId}/captures`, form);
+    await refreshEvidence(taskId);
+    if (state.task?.task.id !== taskId) return;
     // 字面不像 SN 时按「没读到」处理：乱码不能当成识别成功
-    const sn = data.result.plausible === false ? "" : data.result.predicted_sn;
-    const quality = data.quality || {};
-    const verdict = quality.verdict || {};
-    const ISSUE_TEXT = {
-      too_dark: "画面偏暗：靠近光源或开灯再拍",
-      glare: "有反光：换一个角度，避开灯管直射",
-      blurry: "不够清晰：拿稳或点屏幕重新对焦",
-      overexposed: "过曝了：避开强光或降低曝光",
-    };
-    const issues = (verdict.issues || []).map((key) => ISSUE_TEXT[key] || key);
-    const verdictText = issues.length
-      ? issues.join("；")
-      : sn
-      ? "画面质量合格，可以进入核验"
-      : data.result.plausible === false
-      ? "读到的是乱码，请把 SN 转正、拉近后重拍"
-      : "画面清晰，但没有读到 SN：请把 SN 字符框在画面中间、占宽 1/3 以上";
+    const sn = item.kind === "sn" && data.result.status === "ok" && data.result.plausible ? data.result.predicted_sn : "";
+    const verdictText = captureMessage(item, data);
     holder.innerHTML = `
       <img src="${esc(data.thumb_url)}" style="width:100%;border-radius:12px;border:1px solid var(--line)" />
-      <div class="sn-read ${sn ? "" : "none"}" style="font-size:20px">${sn ? esc(sn) : "未识别到 SN"}</div>
+      <div class="sn-read ${sn ? "" : "none"}" style="font-size:20px">${sn ? esc(sn) : "照片已保存"}</div>
       <p class="small muted" style="margin:0">${esc(verdictText)}</p>
       <button class="btn primary wide" style="margin-top:12px" data-action="goto" data-nav="verify">回到核验</button>`;
   } catch (error) {

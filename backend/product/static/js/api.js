@@ -15,12 +15,19 @@ async function parse(response) {
   return data;
 }
 
+function csrfToken() {
+  const m = document.cookie.match(/(?:^|;\s*)rx_csrf=([^;]+)/);
+  return m ? decodeURIComponent(m[1]) : "";
+}
+export { csrfToken };
+const csrfHeaders = () => { const t = csrfToken(); return t ? { "X-CSRF-Token": t } : {}; };
+
 export const api = {
   get: (path) => fetch(path, { cache: "no-store", credentials: "same-origin" }).then(parse),
   post: (path, body) =>
-    fetch(path, { method: "POST", headers: jsonHeaders, credentials: "same-origin", body: JSON.stringify(body || {}) }).then(parse),
-  del: (path) => fetch(path, { method: "DELETE", credentials: "same-origin" }).then(parse),
-  form: (path, formData) => fetch(path, { method: "POST", credentials: "same-origin", body: formData }).then(parse),
+    fetch(path, { method: "POST", headers: { ...jsonHeaders, ...csrfHeaders() }, credentials: "same-origin", body: JSON.stringify(body || {}) }).then(parse),
+  del: (path) => fetch(path, { method: "DELETE", headers: { ...csrfHeaders() }, credentials: "same-origin" }).then(parse),
+  form: (path, formData) => fetch(path, { method: "POST", headers: { ...csrfHeaders() }, credentials: "same-origin", body: formData }).then(parse),
 };
 
 export function health() {

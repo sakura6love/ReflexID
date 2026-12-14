@@ -13,6 +13,7 @@ import hashlib
 import hmac
 import os
 import secrets
+import threading
 import time
 
 from fastapi import Depends, HTTPException, Request
@@ -113,3 +114,42 @@ def login(connection, username: str, password: str) -> dict | None:
         "expires_at": expires_at,
         "user": {"id": user["id"], "username": user["username"], "role": user["role"]},
     }
+
+
+# ---- 登录失败限流（进程内；单 worker 有效）----
+_LOGIN_LOCK = threading.Lock()
+_LOGIN_FAILS: dict[str, tuple[int, float]] = {}
+
+
+def _login_key(username: str, client_ip: str) -> str:
+    return f"{username.strip().lower()}|{client_ip or '-'}"
+
+
+def login_allowed(username: str, client_ip: str) -> tuple[bool, int]:
+    """返回 (是否允许, 剩余锁定秒数)。"""
+    now = time.time()
+    with _LOGIN_LOCK:
+        count, lock_until = _LOGIN_FAILS.get(_login_key(username, client_ip), (0, 0.0))
+        if lock_until > now:
+            return False, int(lock_until - now) + 1
+        return True, 0
+
+
+def record_login(username: str, client_ip: str, success: bool) -> None:
+    now = time.time()
+    key = _login_key(username, client_ip)
+    try:
+        max_fail = int(os.environ.get("REFLEXID_LOGIN_MAX_FAIL", "5"))
+        lock_seconds = int(os.environ.get("REFLEXID_LOGIN_LOCK_SECONDS", "300"))
+    except ValueError:
+        max_fail, lock_seconds = 5, 300
+    with _LOGIN_LOCK:
+        if success:
+            _LOGIN_FAILS.pop(key, None)
+            return
+        count, _ = _LOGIN_FAILS.get(key, (0, 0.0))
+        count += 1
+        if count >= max_fail:
+            _LOGIN_FAILS[key] = (count, now + lock_seconds)
+        else:
+            _LOGIN_FAILS[key] = (count, 0.0)

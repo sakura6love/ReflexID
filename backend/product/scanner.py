@@ -94,6 +94,16 @@ def ocr_once(img: np.ndarray, upscale: bool = True, max_side: int = 1600) -> dic
     }
 
 
+def _serial_candidates(candidates: list[dict]) -> list[dict]:
+    from .analyzer import plausible_sn
+
+    return [
+        candidate for candidate in candidates
+        if plausible_sn(candidate["sn"]) and candidate["heuristic"] >= 0.5
+        and candidate["ocr_score"] >= 0.6
+    ]
+
+
 def scan_frame(img: np.ndarray, mode: str = "single", frame_key: str = "") -> dict:
     """实时扫描一帧：只跑 0°，返回候选与解读。"""
     from .analyzer import candidates_from_detections, interpret
@@ -110,7 +120,7 @@ def scan_frame(img: np.ndarray, mode: str = "single", frame_key: str = "") -> di
 
     h, w = img.shape[:2]
     cands = candidates_from_detections(dets, w, h)
-    facts = interpret(cands, dets, mode, w, h)
+    facts = interpret(_serial_candidates(cands), dets, mode, w, h)
     return {
         "status": res["status"],
         "error": res["error"],
@@ -135,7 +145,7 @@ def recognize(
     方向选择规则：优先 0°；若 0° 没有 SN 候选，才依次尝试 90/180/270，
     取候选启发式分最高者。规则不接触真值。
     """
-    from .analyzer import candidates_from_detections, interpret, plausible_sn
+    from .analyzer import candidates_from_detections, interpret
 
     h, w = img.shape[:2]
     offset = (0, 0)
@@ -159,7 +169,7 @@ def recognize(
             dets.append(det)
         rh, rw = rotated.shape[:2]
         cands = candidates_from_detections(dets, rw, rh)
-        plausible = [c for c in cands if plausible_sn(c["sn"])]
+        plausible = _serial_candidates(cands)
         entry = {
             "orientation": angle,
             "status": res["status"],
@@ -172,18 +182,21 @@ def recognize(
         tries.append(entry)
         # 只有读到「字面上像 SN」的候选才停止搜索：有候选但全是乱码时，
         # 说明这个方向读错了，必须继续试其它方向。
-        if plausible:
+        if plausible and plausible[0]["ocr_score"] >= 0.8:
             chosen = entry
             break
 
     if chosen is None:
+        chosen = max((entry for entry in tries if entry["plausible"]),
+                     key=lambda entry: entry["plausible"][0]["ocr_score"], default=None)
+    if chosen is None:
         chosen = tries[0] if tries else {"orientation": 0, "detections": [], "candidates": [], "plausible": [], "status": "empty", "texts": []}
 
-    facts = interpret(chosen["candidates"], chosen["detections"], mode, w, h)
+    facts = interpret(chosen["plausible"], chosen["detections"], mode, w, h)
     pool = chosen.get("plausible") or []
-    best = (pool or chosen["candidates"] or [None])[0]
+    best = pool[0] if pool else None
     return {
-        "status": chosen.get("status", "empty"),
+        "status": "review" if best and best["ocr_score"] < 0.8 else chosen.get("status", "empty"),
         "orientation": chosen["orientation"],
         "predicted_sn": best["sn"] if best else "",
         "score": best["ocr_score"] if best else 0.0,

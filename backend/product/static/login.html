@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="/static/css/app.css" />
 <style>
   .login-wrap { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px;
-    background: radial-gradient(circle at 30% 20%, #1a2a4a, #0b1220 60%); }
+    background: radial-gradient(circle at 30% 20%, #154744, #0b1220 60%); }
   .login-card { width: 100%; max-width: 360px; padding: 28px 24px; border-radius: 18px;
     background: rgba(255, 255, 255, .06); backdrop-filter: blur(14px); border: 1px solid rgba(255, 255, 255, .12);
     box-shadow: 0 20px 60px rgba(0, 0, 0, .45); color: #e8eefc; }
@@ -17,21 +17,22 @@
   .login-card input { width: 100%; padding: 12px 14px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, .16);
     background: rgba(0, 0, 0, .25); color: #fff; font-size: 15px; box-sizing: border-box; }
   .login-card button { width: 100%; margin-top: 22px; padding: 13px; border-radius: 12px; border: 0;
-    background: linear-gradient(135deg, #3b82f6, #6366f1); color: #fff; font-size: 16px; font-weight: 600; }
+    background: var(--accent); color: var(--accent-ink); font-size: 16px; font-weight: 600; }
   .login-err { color: #ff8a8a; font-size: 13px; min-height: 18px; margin-top: 12px; }
 </style>
 </head>
 <body>
 <div class="login-wrap">
   <form class="login-card" id="loginForm" autocomplete="on">
+    <img src="/static/img/logo.svg" width="52" height="52" alt="" />
     <h1>视证通 · ReflexID</h1>
-    <p class="sub">设备核验平台 · 请登录</p>
+    <p class="sub">登录后开始采集与核验配送凭证</p>
     <label for="username">账号</label>
     <input id="username" name="username" autocomplete="username" required />
     <label for="password">密码</label>
     <input id="password" name="password" type="password" autocomplete="current-password" required />
     <button type="submit">登录</button>
-    <div class="login-err" id="loginErr"></div>
+    <div class="login-err" id="loginErr" role="alert"></div>
   </form>
 </div>
 <script src="/static/js/login.js"></script>

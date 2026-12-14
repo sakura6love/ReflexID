@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import os
+import secrets
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -31,7 +32,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
 from . import auth, db, session_cache
-from .analyzer import candidates_from_detections, interpret
+from .analyzer import candidates_from_detections, interpret, plausible_sn
 from .asset_version import DEFAULT_VERSION, inject_asset_version, resolve_deploy_version
 from .decide import decide, persist
 from .imaging import (
@@ -69,7 +70,14 @@ _scan_lock = asyncio.Lock()
 _last_infer_ms: int | None = None
 _last_infer_at: str | None = None
 
+# OCR 并发闸门（正式拍摄优先；默认 1，适配 2C8G 单 worker）与 CSRF 常量
+_ocr_sem = asyncio.Semaphore(int(os.environ.get("REFLEXID_OCR_CONCURRENCY", "1")))
+_capture_inflight = {"on": False}
+CSRF_COOKIE = "rx_csrf"
+CSRF_HEADER = "x-csrf-token"
+
 PREPROCESS_VERSION = os.environ.get("REFLEXID_PREPROCESS_VERSION", "v1")
+PREPROCESS_VERSION += "-sn2"
 
 
 def roi_token(region_tuple) -> str:
@@ -97,6 +105,22 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="视证通 ReflexID", version=_deploy_version(), lifespan=lifespan)
 
+
+@app.middleware("http")
+async def csrf_guard(request, call_next):
+    """CSRF 双提交校验：仅对带会话 Cookie 的不安全 API 请求强制；login 放行；可用开关临时关闭。"""
+    if os.environ.get("REFLEXID_CSRF_DISABLE") == "1":
+        return await call_next(request)
+    if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+        path = request.url.path
+        if path.startswith("/api/") and path != "/api/auth/login" \
+                and request.cookies.get(auth.SESSION_COOKIE):
+            cookie = request.cookies.get(CSRF_COOKIE)
+            header = request.headers.get(CSRF_HEADER)
+            if not cookie or not header or cookie != header:
+                return JSONResponse(status_code=403, content={"detail": "CSRF 校验失败，请刷新页面重试"})
+    return await call_next(request)
+
 if STATIC_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 # 原图/缩略图不再公开静态挂载：改由受控接口按身份与任务归属校验后返回文件
@@ -118,12 +142,12 @@ def index():
 
 
 @app.get("/api/health")
-def health():
+async def health():
     return {"status": "alive", "version": _deploy_version(), "time": db.now_iso()}
 
 
 @app.get("/api/ready")
-def ready():
+async def ready():
     loaded = engine_ready()
     return JSONResponse(
         status_code=200 if loaded else 503,
@@ -145,17 +169,27 @@ def _require_task_access(connection, task_id: str, user: dict) -> dict:
 
 
 @app.post("/api/auth/login")
-def auth_login(payload: dict):
+def auth_login(payload: dict, request: Request):
     username = ((payload or {}).get("username") or "").strip()
     password = (payload or {}).get("password") or ""
+    client_ip = request.client.host if request.client else ""
+    allowed, retry = auth.login_allowed(username, client_ip)
+    if not allowed:
+        raise HTTPException(status_code=429, detail=f"登录失败次数过多，请 {retry} 秒后再试")
     with db.conn() as connection:
         result = auth.login(connection, username, password)
+    auth.record_login(username, client_ip, bool(result))
     if not result:
         raise HTTPException(status_code=401, detail="用户名或密码错误")
-    response = JSONResponse({"user": result["user"], "expires_at": result["expires_at"]})
+    csrf = secrets.token_urlsafe(18)
+    response = JSONResponse({"user": result["user"], "expires_at": result["expires_at"], "csrf": csrf})
     response.set_cookie(
         auth.SESSION_COOKIE, result["token"], max_age=auth.session_ttl_seconds(),
         httponly=True, samesite="lax", secure=auth.cookie_secure(),
+    )
+    response.set_cookie(
+        CSRF_COOKIE, csrf, max_age=auth.session_ttl_seconds(),
+        httponly=False, samesite="lax", secure=auth.cookie_secure(),
     )
     return response
 
@@ -194,7 +228,63 @@ def capture_image(task_id: str, capture_id: str, kind: str = "orig",
     file_path = Path(path)
     if not file_path.exists():
         raise HTTPException(status_code=404, detail="图片文件缺失")
-    return FileResponse(file_path)
+    return FileResponse(file_path, headers={"Cache-Control": "private, no-store"})
+
+
+@app.post("/api/tasks/{task_id}/captures/{capture_id}/review")
+def review_capture(task_id: str, capture_id: str, payload: dict,
+                   user: dict = Depends(auth.get_current_user)):
+    """人工复核：保留原始预测 + 人工修正 + 时间 + 来源；不覆盖模型预测。"""
+    action = payload.get("action")
+    sn = payload.get("sn", "")
+    if not isinstance(sn, str) or action not in ("confirm", "correct", "reject", "coframe"):
+        raise HTTPException(status_code=400, detail="非法复核动作")
+    sn = sn.strip().upper()
+    if action == "correct" and not (sn.isascii() and sn.isalnum() and plausible_sn(sn)):
+        raise HTTPException(status_code=400, detail="请核对原图并填写完整序列号")
+    with db.conn() as connection:
+        _require_task_access(connection, task_id, user)
+        row = connection.execute(
+            db.select(db.captures).where(
+                (db.captures.c.id == capture_id) & (db.captures.c.task_id == task_id)
+            )
+        ).first()
+        if not row:
+            raise HTTPException(status_code=404, detail="采集不存在")
+        capture = db.row_to_dict(row)
+        latest = next(entry for entry in reversed(db.list_captures(connection, task_id))
+                      if entry["item_key"] == capture["item_key"])
+        if latest["id"] != capture_id:
+            raise HTTPException(status_code=409, detail="照片已被替换，请刷新后复核新照片")
+        quality = latest.get("quality") or {}
+        if action != "reject" and (quality.get("verdict") or {}).get("level") == "bad":
+            raise HTTPException(status_code=400, detail="照片质量不足，请重拍")
+        kind = next((item["kind"] for item in db.list_items(connection, task_id)
+                     if item["item_key"] == capture["item_key"]), None)
+        if action == "coframe":
+            if kind != "coframe" or not (quality.get("coframe") or {}).get("both_found"):
+                raise HTTPException(status_code=400, detail="请重新拍摄包含两处标识的同框照片")
+        elif kind != "sn":
+            raise HTTPException(status_code=400, detail="该项目不支持序列号复核")
+        rrow = connection.execute(
+            db.select(db.results).where(db.results.c.capture_id == capture_id)
+        ).first()
+        original = (db.row_to_dict(rrow).get("predicted_sn") or "") if rrow else ""
+        if action == "confirm" and (not plausible_sn(original) or db.row_to_dict(rrow)["status"] != "ok"):
+            raise HTTPException(status_code=400, detail="没有可确认的识别结果，请核对原图后录入")
+        corrected = sn if action == "correct" else original
+        rid = db.new_id("r")
+        connection.execute(
+            db.manual_reviews.insert().values(
+                id=rid, capture_id=capture_id, task_id=task_id, item_key=capture["item_key"],
+                original_sn=original, corrected_sn=corrected, action=action,
+                source="human", reviewer_id=user["id"], created_at=db.now_iso(),
+            )
+        )
+        # 人工复核改变有效 SN → 旧核验报告失效
+        connection.execute(db.decisions.delete().where(db.decisions.c.task_id == task_id))
+        db.audit(connection, task_id, "review", {"capture": capture_id, "action": action})
+    return {"review_id": rid, "action": action, "original_sn": original, "corrected_sn": corrected}
 
 
 @app.get("/api/admin/diagnostics")
@@ -292,26 +382,15 @@ def _task_bundle(connection, task_id: str) -> dict:
     captures = db.list_captures(connection, task_id)
     results = db.list_results(connection, task_id)
     decision = db.latest_decision(connection, task_id)
+    reviews = db.latest_manual_by_capture(connection, task_id)
     if decision:
-        # 决策表只存状态/检查项/原因；headline 与计数在读取时按检查项重算，
-        # 保证老任务也能显示完整结论（而不是"通过 0 · 待补 0 · 失败 0"）。
-        checks = decision.get("checks") or []
-        decision["summary"] = {
-            "pass": sum(1 for c in checks if c.get("status") == "pass"),
-            "warn": sum(1 for c in checks if c.get("status") == "warn"),
-            "fail": sum(1 for c in checks if c.get("status") == "fail"),
-        }
-        if not decision.get("headline"):
-            decision["headline"] = {
-                "pass": "材料齐全，标识一致，可提交官方核验",
-                "fail": "两侧标识不一致，请勿提交",
-            }.get(decision.get("status"), "还需补齐材料或重拍，当前不建议提交")
-
+        decision.update(decide(task, items, captures, results, reviews))
     results_by_capture = {r["capture_id"]: r for r in results}
     for cap in captures:
         cap["image_url"] = _capture_media_url(task_id, cap["id"], "orig")
         cap["thumb_url"] = _capture_media_url(task_id, cap["id"], "thumb")
         cap["result"] = results_by_capture.get(cap["id"])
+        cap["manual"] = reviews.get(cap["id"])
 
     template = get_template(task["template_key"]) or {}
     done = 0
@@ -329,6 +408,7 @@ def _task_bundle(connection, task_id: str) -> dict:
         "captures": captures,
         "results": results,
         "decision": decision,
+        "reviews": reviews,
         "progress": {"done": done, "total": total},
     }
 
@@ -348,7 +428,8 @@ def list_tasks(user: dict = Depends(auth.get_current_user)):
             caps = db.list_captures(connection, task["id"])
             latest = db.latest_decision(connection, task["id"])
             task["required_total"] = sum(1 for i in items if i["required"])
-            task["captured"] = len({c["item_key"] for c in caps})
+            captured_keys = {cap["item_key"] for cap in caps}
+            task["captured"] = sum(item["item_key"] in captured_keys for item in items if item["required"])
             task["decision_status"] = (latest or {}).get("status", "")
             out.append(task)
         return {"tasks": out}
@@ -365,12 +446,28 @@ def task_detail(task_id: str, user: dict = Depends(auth.get_current_user)):
 def delete_task(task_id: str, user: dict = Depends(auth.get_current_user)):
     with db.conn() as connection:
         _require_task_access(connection, task_id, user)
-        connection.execute(db.captures.delete().where(db.captures.c.task_id == task_id))
+        photos = db.list_captures(connection, task_id)
+        connection.execute(db.manual_reviews.delete().where(db.manual_reviews.c.task_id == task_id))
         connection.execute(db.results.delete().where(db.results.c.task_id == task_id))
+        connection.execute(db.captures.delete().where(db.captures.c.task_id == task_id))
         connection.execute(db.decisions.delete().where(db.decisions.c.task_id == task_id))
         connection.execute(db.task_items.delete().where(db.task_items.c.task_id == task_id))
         connection.execute(db.tasks.delete().where(db.tasks.c.id == task_id))
-    return {"deleted": task_id}
+    retained = 0
+    for photo in photos:
+        for directory, field in ((UPLOAD_DIR, "image_path"), (THUMB_DIR, "thumb_path")):
+            expected = directory / task_id / f"{photo['id']}.jpg"
+            if not photo.get(field):
+                continue
+            if (expected.resolve().parent != directory.resolve() / task_id
+                    or Path(photo[field]).resolve() != expected.resolve()):
+                retained += 1
+                continue
+            try:
+                expected.unlink(missing_ok=True)
+            except OSError:
+                retained += 1
+    return {"deleted": task_id, "retained": retained}
 
 
 @app.post("/api/tasks/{task_id}/captures")
@@ -460,15 +557,34 @@ async def upload_capture(
     except Exception:  # noqa: BLE001
         result = None
     if not isinstance(result, dict):
-        result = await run_in_threadpool(recognize, img, region_tuple, orientations, server_mode)
-        # 真实推理后记录最近一次耗时（缓存命中分支不更新，避免伪造）
-        global _last_infer_ms, _last_infer_at
-        _last_infer_ms = int(result.get("elapsed_ms", 0))
-        _last_infer_at = db.now_iso()
+        acquired = False
         try:
-            session_cache.cache_set(cache_key, result, ttl=300)
-        except Exception:  # noqa: BLE001 - 缓存失败不影响持久化
-            pass
+            try:
+                await asyncio.wait_for(
+                    _ocr_sem.acquire(),
+                    timeout=float(os.environ.get("REFLEXID_OCR_WAIT_SECONDS", "8")),
+                )
+                acquired = True
+            except asyncio.TimeoutError:
+                for _t in (tmp_image, tmp_thumb):
+                    try:
+                        _t.unlink()
+                    except FileNotFoundError:
+                        pass
+                return JSONResponse(status_code=503, content={"status": "busy", "detail": "识别繁忙，请稍后重试"})
+            _capture_inflight["on"] = True
+            result = await run_in_threadpool(recognize, img, region_tuple, orientations, server_mode)
+            global _last_infer_ms, _last_infer_at
+            _last_infer_ms = int(result.get("elapsed_ms", 0))
+            _last_infer_at = db.now_iso()
+            try:
+                session_cache.cache_set(cache_key, result, ttl=300)
+            except Exception:  # noqa: BLE001 - 缓存失败不影响持久化
+                pass
+        finally:
+            _capture_inflight["on"] = False
+            if acquired:
+                _ocr_sem.release()
     overall_metrics = await run_in_threadpool(quality_metrics, img)
     overall_verdict = quality_verdict(overall_metrics)
     # 质量优先针对目标 SN 区域：有区域时用区域质量作为主判定
@@ -482,6 +598,7 @@ async def upload_capture(
     facts = result.get("facts", {})
 
     quality = {
+        "image_sha256": img_hash,
         "metrics": primary["metrics"],
         "verdict": primary["verdict"],
         "overall": {"metrics": overall_metrics, "verdict": overall_verdict},
@@ -510,10 +627,15 @@ async def upload_capture(
     # 客户端仍在等待：把临时文件落定到正式目录，再入库。
     image_path.parent.mkdir(parents=True, exist_ok=True)
     thumb_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_image.replace(image_path)
-    tmp_thumb.replace(thumb_path)
-
     with db.conn() as connection:
+        try:
+            _require_task_access(connection, task_id, user)
+        except HTTPException:
+            tmp_image.unlink(missing_ok=True)
+            tmp_thumb.unlink(missing_ok=True)
+            raise
+        tmp_image.replace(image_path)
+        tmp_thumb.replace(thumb_path)
         connection.execute(
             db.captures.insert().values(
                 id=capture_id,
@@ -603,16 +725,26 @@ async def scan_live_frame(
     if not data:
         raise HTTPException(status_code=400, detail="空帧")
 
-    if _scan_lock.locked():
+    if _capture_inflight["on"] or _scan_lock.locked() or _ocr_sem.locked():
         return {"busy": True, "session": session}
 
     async with _scan_lock:
+        acquired = False
         try:
-            img = await run_in_threadpool(decode, data)
-        except ImageRejected as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        result = await run_in_threadpool(scan_frame, img, mode, session)
-        return {"busy": False, **result}
+            try:
+                await asyncio.wait_for(_ocr_sem.acquire(), timeout=0.2)
+                acquired = True
+            except asyncio.TimeoutError:
+                return {"busy": True, "session": session}
+            try:
+                img = await run_in_threadpool(decode, data)
+            except ImageRejected as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            result = await run_in_threadpool(scan_frame, img, mode, session)
+            return {"busy": False, **result}
+        finally:
+            if acquired:
+                _ocr_sem.release()
 
 
 @app.post("/api/scan/ping")
@@ -626,9 +758,43 @@ def decide_task(task_id: str, user: dict = Depends(auth.get_current_user)):
     with db.conn() as connection:
         _require_task_access(connection, task_id, user)
         bundle = _task_bundle(connection, task_id)
-    decision = decide(bundle["task"], bundle["items"], bundle["captures"], bundle["results"])
+    decision = decide(bundle["task"], bundle["items"], bundle["captures"], bundle["results"],
+                      bundle.get("reviews"))
     decision["id"] = persist(task_id, decision)
     return decision
+
+
+def _report_extras(bundle: dict) -> dict:
+    """报告五板块：必拍完整性/照片质量/SN一致性/待复核原因/补拍建议。"""
+    items = bundle.get("items") or []
+    caps = bundle.get("captures") or []
+    decision = bundle.get("decision") or {}
+    required = [i for i in items if i.get("required")]
+    captured_keys = {c["item_key"] for c in caps}
+    missing = [i["label"] for i in required if i["item_key"] not in captured_keys]
+    low_quality = []
+    for c in {cap["item_key"]: cap for cap in caps}.values():
+        level = ((c.get("quality") or {}).get("verdict") or {}).get("level", "ok")
+        if level == "bad":
+            low_quality.append({"item_key": c["item_key"], "level": level})
+    sn_check = next((x for x in (decision.get("checks") or []) if x.get("key") == "dual_consistency"), {})
+    pending = [
+        {"label": r.get("label"), "detail": r.get("detail"), "next_action": r.get("next_action")}
+        for r in (decision.get("reasons") or [])
+    ]
+    next_actions = list(dict.fromkeys(entry["next_action"] for entry in pending if entry["next_action"]))
+    return {
+        "completeness": {
+            "required_total": len(required),
+            "captured_required": len(required) - len(missing),
+            "missing": missing,
+        },
+        "quality": {"low_quality": low_quality},
+        "sn_consistency": {"status": sn_check.get("status", ""), "detail": sn_check.get("detail", "")},
+        "pending_review": pending,
+        "next_actions": next_actions,
+        "disclaimer": "预检通过不代表官方审核通过。",
+    }
 
 
 @app.get("/api/tasks/{task_id}/report")
@@ -638,7 +804,8 @@ def task_report(task_id: str, user: dict = Depends(auth.get_current_user)):
         bundle = _task_bundle(connection, task_id)
         decision = bundle["decision"]
         if not decision:
-            fresh = decide(bundle["task"], bundle["items"], bundle["captures"], bundle["results"])
+            fresh = decide(bundle["task"], bundle["items"], bundle["captures"], bundle["results"],
+                           bundle.get("reviews"))
             fresh["id"] = persist(task_id, fresh)
             decision = fresh
             bundle["decision"] = decision
@@ -652,6 +819,7 @@ def task_report(task_id: str, user: dict = Depends(auth.get_current_user)):
                     "item_key": c["item_key"],
                     "mode": c.get("mode"),
                     "image_url": c["image_url"],
+                    "manual": c.get("manual"),
                     "quality": c["quality"],
                     "result": c["result"],
                     "created_at": c["created_at"],
@@ -659,6 +827,7 @@ def task_report(task_id: str, user: dict = Depends(auth.get_current_user)):
                 for c in bundle["captures"]
             ],
             "decision": decision,
+            "report": _report_extras(bundle),
             "disclaimer": "本结果只用于材料完整性与一致性预检，不代表官方核验结论。",
         }
 
@@ -669,7 +838,7 @@ def export_task(task_id: str, user: dict = Depends(auth.get_current_user)):
         _require_task_access(connection, task_id, user)
         bundle = _task_bundle(connection, task_id)
         decision = bundle["decision"] or decide(
-            bundle["task"], bundle["items"], bundle["captures"], bundle["results"]
+            bundle["task"], bundle["items"], bundle["captures"], bundle["results"], bundle.get("reviews")
         )
         payload = {
             "task": bundle["task"],

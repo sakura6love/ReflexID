@@ -10,6 +10,7 @@ import json
 import os
 import secrets
 import time
+from datetime import datetime
 from contextlib import contextmanager
 from typing import Any
 
@@ -138,11 +139,27 @@ sessions = Table(
     Column("expires_at", Integer, nullable=False),  # epoch 秒
 )
 
+# 人工复核记录（保留原始预测 + 人工修正 + 时间 + 来源；不覆盖模型预测）
+manual_reviews = Table(
+    "manual_reviews",
+    _metadata,
+    Column("id", String(24), primary_key=True),
+    Column("capture_id", String(24), nullable=False),
+    Column("task_id", String(24), nullable=False),
+    Column("item_key", String(64), default=""),
+    Column("original_sn", String(128), default=""),
+    Column("corrected_sn", String(128), default=""),
+    Column("action", String(24), default="confirm"),  # confirm / correct / reject
+    Column("source", String(24), default="human"),
+    Column("reviewer_id", String(24), default=""),
+    Column("created_at", String(32), nullable=False),
+)
+
 _engine: Engine | None = None
 
 
 def now_iso() -> str:
-    return time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime())
+    return datetime.now().isoformat(timespec="microseconds")
 
 
 def new_id(prefix: str = "") -> str:
@@ -233,6 +250,18 @@ def latest_decision(connection, task_id: str) -> dict | None:
     item["checks"] = jload(item.get("checks"), [])
     item["reasons"] = jload(item.get("reasons"), [])
     return item
+
+
+def latest_manual_by_capture(connection, task_id: str) -> dict[str, dict]:
+    """每个 capture 的最新人工复核记录（map: capture_id -> review）。"""
+    rows = connection.execute(
+        select(manual_reviews).where(manual_reviews.c.task_id == task_id).order_by(manual_reviews.c.created_at, manual_reviews.c.id)
+    ).all()
+    out: dict[str, dict] = {}
+    for r in rows:
+        d = row_to_dict(r)
+        out[d["capture_id"]] = d  # 后写覆盖，保留最新
+    return out
 
 
 def audit(connection, task_id: str, action: str, detail: dict | None = None) -> None:

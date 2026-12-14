@@ -174,3 +174,12 @@ def test_candidate_intersection_no_false_shared() -> None:
     out = _decide([p, b])
     assert any(r["attribution"] == "source_mismatch" for r in out.get("reasons", [])), \
         "空交集不能回退成“有共同候选”，应判两侧不一致"
+
+
+def test_serial_candidates_reject_unreliable_text():
+    from backend.product.scanner import _serial_candidates
+
+    valid = dict(sn="PF5VLFT4", heuristic=.8, ocr_score=.92)
+    pool = [dict(valid, sn="AALARREN"), dict(valid, heuristic=.15),
+            dict(valid, ocr_score=.31), valid]
+    assert _serial_candidates(pool) == [valid]

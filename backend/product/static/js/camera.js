@@ -361,63 +361,21 @@ export class GuidanceCamera {
       const timer = setTimeout(() => controller.abort(), 9000);
       const response = await fetch("/api/scan/frame", {
         method: "POST", body: form, signal: controller.signal,
+        credentials: "same-origin",
+        headers: { "X-CSRF-Token": (document.cookie.match(/(?:^|;\s*)rx_csrf=([^;]+)/) || [])[1] || "" },
       });
       clearTimeout(timer);
       if (!response.ok) return;
       const data = await response.json();
       if (!data || data.busy) return;
       this.lastScanResult = { ...data, at: performance.now() };
-      this.drawBoxes(data.detections || [], data.facts || {});
+
       this.onScan(data);
       this.emit();
     } catch {
       /* 单帧失败静默：引导不能因为一次网络抖动就中断 */
     } finally {
       this.scanInFlight = false;
-    }
-  }
-
-  drawBoxes(detections, facts) {
-    const canvas = this.canvas;
-    const rect = canvas.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.round(rect.width * dpr);
-    canvas.height = Math.round(rect.height * dpr);
-    const ctx = this.ctx;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, rect.width, rect.height);
-
-    const vw = this.video.videoWidth || 4;
-    const vh = this.video.videoHeight || 3;
-    // det 坐标基于「上传帧」(lastUploadDims)，先换算回原始视频分辨率，再套 object-fit: cover。
-    const up = this.lastUploadDims || { width: vw, height: vh };
-    const toVideoX = vw / Math.max(up.width, 1);
-    const toVideoY = vh / Math.max(up.height, 1);
-    const cover = Math.max(rect.width / vw, rect.height / vh);
-    const offX = (rect.width - vw * cover) / 2;
-    const offY = (rect.height - vh * cover) / 2;
-
-    const bestSn = (facts && facts.best && facts.best.sn) || null;
-    for (const det of detections) {
-      const quad = det.quad || [];
-      if (quad.length < 4) continue;
-      const isSn = bestSn && String(det.text || "").toUpperCase().includes(bestSn.slice(0, 4));
-      ctx.beginPath();
-      quad.forEach(([x, y], index) => {
-        const px = offX + x * toVideoX * cover;
-        const py = offY + y * toVideoY * cover;
-        if (index === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      });
-      ctx.closePath();
-      ctx.strokeStyle = isSn ? "rgba(53,224,196,.95)" : "rgba(255,255,255,.42)";
-      ctx.lineWidth = isSn ? 2.4 : 1.2;
-      ctx.stroke();
-      if (isSn) {
-        ctx.fillStyle = "rgba(53,224,196,.12)";
-        ctx.fill();
-      }
     }
   }
 
@@ -429,24 +387,26 @@ export class GuidanceCamera {
     const scan = this.lastScanResult;
     const fresh = scan && performance.now() - scan.at < 5000;
     const facts = fresh ? scan.facts || {} : null;
-    const best = facts && facts.best ? facts.best : null;
-
-    // ---------- 未定位目标：只给寻靶/避光提示，禁止用全图高光断言“遮挡文字” ----------
-    if (!best) {
-      if (m.brightness < 46) {
-        return { code: "dark", level: "bad", title: "光线不足", sub: "打开补光或换个有光的位置", icon: "sun", ready: false };
+    const best = facts?.best;
+    const hint = (code, title, sub, ready = false) => ({
+      code, title, sub, ready, icon: "scan", level: ready ? "ok" : "warn",
+    });
+    if (m.brightness < 46) return hint("dark", "移到亮一点的位置", "让光从侧面照过来，避开手机投影");
+    if (this.mode === "coframe") {
+      if (facts?.coframe_candidates?.present) {
+        return hint("overview", "已找到两处标识", "检查包装与机身都在画面内，再按快门", true);
       }
-      if (m.glare > 0.09) {
-        return { code: "bright_area", level: "warn", title: "画面亮区较多，请避开强光", sub: "调整角度，减少强光直射", icon: "glare", ready: false };
-      }
-      const isPlate = this.mode !== "coframe" && /机|铭牌|机身/.test(this.item_hint || "");
-      if (isPlate) {
-        return { code: "aim_plate", level: "warn", title: "请对准机身铭牌", sub: "让铭牌字符进入取景框", icon: "scan", ready: false };
-      }
-      return { code: "move_sn", level: "warn", title: "请将包装序列号移入框内", sub: "让 SN 占宽 1/3 以上", icon: "scan", ready: false };
+      return hint("overview", "把包装放在机身旁边", "两处标签朝上，退到两件物品都能拍全");
     }
-
-    // ---------- 已定位目标：优先按目标区域（ROI）质量判定 ----------
+    if (this.item_hint && !["package_sn", "body_sn"].includes(this.item_hint)) {
+      return hint("attr", "拍全当前要求的材料", "避开屏幕倒影，保留设备边缘和显示内容");
+    }
+    if (!best) {
+      if (m.glare > 0.09) return hint("bright_area", "试着从侧面拍", "观察亮斑是否移开文字，保留整行号码");
+      return this.item_hint === "body_sn"
+        ? hint("aim_plate", "找到机身上的 SN 或 S/N", "让文字横向居中，移近到能看清每个字符")
+        : hint("move_sn", "找到包装标签上的 SN 或 S/N", "只拍序列号这一行，避开条码和其他编号");
+    }
     const roiOk = !!m.roi_valid;
     if (roiOk && m.roi_glare_ratio > 0.075 && this._glare_overlaps_target(m, best)) {
       return { code: "glare", level: "warn", title: "目标区反光较强", sub: "轻微改变拍摄角度或避开光源", icon: "glare", ready: false };
@@ -455,23 +415,15 @@ export class GuidanceCamera {
       return { code: "dark", level: "warn", title: "目标区域偏暗", sub: "开补光或靠近光源", icon: "sun", ready: false };
     }
     if (facts.issues && facts.issues.includes("too_small")) {
-      return { code: "far", level: "warn", title: "字太小了", sub: "向标签靠近，让 SN 占满取景框", icon: "scan", ready: false };
+      return { code: "far", level: "warn", title: "字太小了", sub: "向标签靠近，让序列号占画面一半宽，保留两端", icon: "scan", ready: false };
     }
-    if (facts.issues && facts.issues.includes("off_center")) {
-      const bbox = best.bbox || [0.3, 0.4, 0.7, 0.6];
-      const dx = (bbox[0] + bbox[2]) / 2 - 0.5;
-      const dy = (bbox[1] + bbox[3]) / 2 - 0.5;
-      const angle = facts.angle;
-      const tooSmall = Math.abs(dx) < 0.06 && Math.abs(dy) < 0.06;
-      if (tooSmall || (angle !== "horizontal" && angle !== "vertical")) {
-        return { code: "tilt_adjust", level: "warn", title: "轻微改变拍摄角度", sub: "稳住手机，对准 SN", icon: "hand", ready: false };
-      }
-      if (angle === "horizontal") {
-        const right = dx > 0;
-        return { code: "center", level: "warn", title: right ? "向右移动手机" : "向左移动手机", sub: "让 SN 居中", icon: "arrow", arrow: right ? 90 : 270, sn: best.sn, ready: false };
-      }
-      const down = dy > 0;
-      return { code: "center", level: "warn", title: down ? "向下移动手机" : "向上移动手机", sub: "让 SN 居中", icon: "arrow", arrow: down ? 180 : 0, sn: best.sn, ready: false };
+    if (facts.issues?.includes("off_center")) {
+      const [left, top, right, bottom] = best.bbox;
+      const horizontal = left + right - 1;
+      const vertical = top + bottom - 1;
+      const direction = Math.abs(horizontal) > Math.abs(vertical)
+        ? (horizontal > 0 ? "右" : "左") : (vertical > 0 ? "下" : "上");
+      return hint("center", `手机向${direction}平移一点`, "把整行号码放到画面中间，留出两端空白");
     }
     if (facts.angle === "vertical" || facts.angle === "rotated") {
       return { code: "rotate", level: "warn", title: "SN 是竖排的", sub: "把手机转成与文字同一方向", icon: "rotate", sn: best.sn, ready: false };
@@ -479,12 +431,12 @@ export class GuidanceCamera {
 
     // ---------- 可拍摄（armed）收敛：仅候选满足条件才 ready ----------
     if (this._armed_ready(m, facts, best)) {
-      return { code: "ready", level: "ok", title: "SN 已锁定", sub: "保持稳定，按快门", icon: "check", ready: true, sn: best.sn };
+      return { code: "ready", level: "ok", title: "已找到疑似序列号", sub: "保持稳定拍摄，拍后请核对号码", icon: "check", ready: true, sn: best.sn };
     }
     if (this.mode === "coframe" && !(facts.coframe_candidates && facts.coframe_candidates.present)) {
       return { code: "wait_other", level: "warn", title: "等待另一处 SN", sub: "后退让包装与机身同时入镜", icon: "scan", sn: best.sn, ready: false };
     }
-    return { code: "candidate", level: "warn", title: "发现 SN 候选", sub: "保持稳定", icon: "scan", sn: best.sn, ready: false };
+    return { code: "candidate", level: "warn", title: "号码还不够清楚", sub: "停稳手机，稍微靠近后再拍", icon: "scan", sn: best.sn, ready: false };
   }
 
   /** 目标区高光是否与目标重叠：ROI 采样已限定在目标邻域，质心明显偏离目标中心视为外部强光。 */
@@ -502,7 +454,7 @@ export class GuidanceCamera {
     const coverage = Number(best.coverage ?? best.char_h ?? 0);
     const score = Number(best.score ?? best.ocr_score ?? 0);
     if (coverage && coverage < 0.026) return false;
-    if (score && score < 0.3) return false;
+    if (score < 0.8) return false;
     if (facts.issues && (facts.issues.includes("too_small") || facts.issues.includes("off_center"))) return false;
     if (facts.angle === "vertical" || facts.angle === "rotated") return false;
     if (m.roi_valid) {

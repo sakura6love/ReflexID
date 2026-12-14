@@ -18,3 +18,20 @@
 
 ## 不变更声明
 本阶段**未购买证书、未修改线上证书/证书链**；如需落地，将在你确认域名与方案后另行执行（含备份现有证书与 Nginx 配置、保留回滚）。
+
+## 官方资料复核（2026-12-13，letsencrypt.org/docs/faq）
+- **Let’s Encrypt 仅签发域名 DV 证书**（用于“使用域名的服务器”），**不签发 IP 地址证书**，也不提供 OV/EV。
+- 证书默认有效期 **90 天**，可选用 **6 天短寿命**证书；推荐 90 天每 60 天续、6 天每 3 天续。
+- **免费**，但需拥有**域名**并完成 DNS-01 或 HTTP-01/TLS-ALPN 验证（服务器需能被公网访问或可配置 DNS）。
+- **结论更正**：“免费短期**公网 IP** 证书”**不可得**（LE 不支持 IP）。无域名时只能：自签（不受信）、购买商业 IP 证书（支持少/成本高）、或使用带域名的隧道/反代（如 Cloudflare Tunnel）。
+- **自动续期**：Certbot 或 acme.sh + systemd timer/cron，按官方建议在**随机时间**续期，避免集中请求；续期后 reload Nginx。该方案需先具备域名，当前仅调研、未实施。
+
+## 官方更正与服务器核实（2026-01-15 公告）
+- **更正**：此前“Let’s Encrypt 不支持公网 IP 证书”的结论已过时。据官方公告 `https://letsencrypt.org/2026/01/15/6day-and-ip-general-availability/`：**6 天（160 小时）短证书与 IP 地址证书均已 Generally Available**；IP 证书支持 IPv4/IPv6，且**必须是短寿命证书**；默认证书寿命将由 90 天逐步降至 45 天。
+- **服务器实测（只读）**：Ubuntu **22.04.5 LTS**；nginx **1.18.0 (Ubuntu)**；**certbot 未安装**；80/443 由 nginx 监听，`127.0.0.1:8000` 为本地应用。
+- **可执行方案（仅调研，未签发/未修改生产证书）**：
+  1. 安装支持「IP 标识 + shortlived profile」的 ACME 客户端（建议 snap 安装较新 certbot；Ubuntu 22.04 兼容）。
+  2. 以 `shortlived` 证书 profile + 公网 IP 标识申请（校验经公网 80 的 http-01，或 443 的 tls-alpn-01）。
+  3. Nginx 指向新的 fullchain/privkey 并 reload；**保留现有自签证书用于回滚**。
+  4. 自动续期：systemd timer/cron，随机时间；6 天短证书约每 3 天续期并 reload。
+- **限制/风险**：IP 证书寿命极短，强依赖可靠的自动续期与 reload；在未完成自动化前维持自签。本阶段**不购买、不签发、不改生产证书**。
