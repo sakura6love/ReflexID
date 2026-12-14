@@ -32,6 +32,41 @@ export function isSecure() {
   return window.isSecureContext || location.hostname === "localhost" || location.hostname === "127.0.0.1";
 }
 
+export function followText(anchor, frame, width, height, box, delayed = false) {
+  if (!anchor || !frame || frame.length !== anchor.length) return null;
+  const [left, top, right, bottom] = box.map((value, index) => Math.round(value * (index % 2 ? height : width)));
+  if (left < 0 || top < 0 || right > width || bottom > height || right - left < 3 || bottom - top < 3) return null;
+  const indices = [];
+  let minimum = 255, maximum = 0;
+  for (let row = top; row < bottom; row += Math.max(1, Math.ceil((bottom - top) / 12))) {
+    for (let col = left; col < right; col += Math.max(1, Math.ceil((right - left) / 28))) {
+      const index = row * width + col;
+      indices.push(index);
+      minimum = Math.min(minimum, anchor[index]);
+      maximum = Math.max(maximum, anchor[index]);
+    }
+  }
+  if (maximum - minimum < 20) return null;
+  let cost = Infinity, shiftX = 0, shiftY = 0;
+  function search(originX, originY, radius, step) {
+    for (let dy = originY - radius; dy <= originY + radius; dy += step) {
+      if (top + dy < 0 || bottom + dy > height) continue;
+      for (let dx = originX - radius; dx <= originX + radius; dx += step) {
+        if (left + dx < 0 || right + dx > width) continue;
+        const offset = dy * width + dx;
+        let error = 0;
+        for (const index of indices) error += Math.abs(anchor[index] - frame[index + offset]);
+        const score = error / indices.length + Math.hypot(dx, dy) * 0.08;
+        if (score < cost) { cost = score; shiftX = dx; shiftY = dy; }
+      }
+    }
+  }
+  search(0, 0, delayed ? 36 : 12, 2);
+  search(shiftX, shiftY, 1, 1);
+  if (cost > Math.min(39, (maximum - minimum) * 0.31)) return null;
+  return box.map((value, index) => value + (index % 2 ? shiftY / height : shiftX / width));
+}
+
 export class GuidanceCamera {
   constructor({ video, canvas, onState, onScan, onError }) {
     this.video = video;
@@ -55,7 +90,10 @@ export class GuidanceCamera {
     this.prevGray = null;
 
     this.lastLocal = 0;
-    this.lastScanAt = 0;
+    this.lastScanAt = -Infinity;
+    this.epoch = 0;
+    this.target = null;
+    this.misses = 0;
     this.scanInFlight = false;
     this.lastScanResult = null;
     this.scanning = true;
@@ -158,7 +196,24 @@ export class GuidanceCamera {
 
   setMode(mode) { this.mode = mode; }
   setItemHint(text) { this.item_hint = String(text || ""); }
-  setScanning(on) { this.scanning = on; }
+  setScanning(on) {
+    this.scanning = on;
+    if (!on) this.resetTracking();
+  }
+
+  resetTracking() {
+    this.epoch++;
+    this.request?.abort();
+    this.lastScanResult = null;
+    this.lastScanAt = -Infinity;
+    this.target = null;
+    this.stable_hint = null;
+    this.pending_count = 0;
+    this.prevGray = null;
+    this.misses = 0;
+    this.metrics.roi_valid = false;
+    this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+  }
 
   /** 诊断信息：安全上下文、轨道、实际分辨率、播放状态、首帧是否到达。 */
   diagnostics() {
@@ -198,7 +253,7 @@ export class GuidanceCamera {
   loop = () => {
     if (!this.running) return;
     const now = performance.now();
-    if (now - this.lastLocal >= LOCAL_INTERVAL) {
+    if (this.scanning && now - this.lastLocal >= LOCAL_INTERVAL) {
       this.lastLocal = now;
       if (this.firstFrameReady) this.sampleLocal();
       this.emit();
@@ -214,7 +269,11 @@ export class GuidanceCamera {
     const video = this.video;
     if (!video.videoWidth) return;
     const w = this.work.width;
-    const h = this.work.height;
+    const h = Math.round(w * video.videoHeight / video.videoWidth);
+    if (h !== this.work.height) {
+      this.work.height = h;
+      this.resetTracking();
+    }
     try {
       this.wctx.drawImage(video, 0, 0, w, h);
     } catch {
@@ -256,6 +315,7 @@ export class GuidanceCamera {
       for (let i = 0; i < gray.length; i += 3) diff += Math.abs(gray[i] - this.prevGray[i]);
       motion = (diff / (gray.length / 3)) * 1.4;
     }
+    const previous = this.prevGray;
     this.prevGray = gray;
     this.metrics = {
       brightness: mean, glare: glareCount / gray.length, sharpness, motion,
@@ -263,12 +323,57 @@ export class GuidanceCamera {
       glareY: glareCount ? glareY / glareCount / h : 0.5,
       roi_valid: false,
     };
-    // 目标区域（SN 及邻域）采样：仅当存在新鲜的最佳候选时计算，供引导判定“目标区”质量
-    const scan = this.lastScanResult;
-    if (scan && scan.facts && scan.facts.best && scan.facts.best.bbox
-        && performance.now() - scan.at < 5000) {
-      Object.assign(this.metrics, this.sample_region(scan.facts.best.bbox));
+    if (this.target && previous) {
+      const matched = performance.now() - this.target.time < 4600 &&
+        followText(previous, gray, w, h, this.target.box);
+      if (matched) {
+        this.target.box = matched;
+        this.measureTarget();
+      } else {
+        this.target = null;
+      }
     }
+    if (!this.target) {
+      this.center = this.sample_region([0.23, 0.4, 0.77, 0.6]);
+    }
+  }
+
+  measureTarget() {
+    const local = this.sample_region(this.target.box);
+    Object.assign(this.metrics, local);
+    if (!local.roi_valid) return;
+    const peak = this.target.peak || local.roi_sharpness;
+    this.metrics.focusDrop = peak > 85 && local.roi_sharpness < peak * 0.4;
+    this.target.peak = Math.max(local.roi_sharpness, peak * 0.97);
+  }
+
+  drawTarget(ready) {
+    const canvas = this.canvas;
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+    if (!width || !height) return;
+    const ratio = Math.min(window.devicePixelRatio || 1, 2);
+    if (canvas.width !== Math.round(width * ratio)) canvas.width = Math.round(width * ratio);
+    if (canvas.height !== Math.round(height * ratio)) canvas.height = Math.round(height * ratio);
+    const context = this.ctx;
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    context.clearRect(0, 0, width, height);
+    if (!this.target) return;
+    const [left, top, right, bottom] = this.previewBox();
+    if (right <= 0 || bottom <= 0 || left >= 1 || top >= 1) return;
+    context.strokeStyle = ready ? "#43f9c8" : "#ffcd63";
+    context.lineWidth = 2;
+    context.shadowBlur = 3;
+    context.shadowColor = "#001920";
+    context.strokeRect(left * width - 4, top * height - 4,
+      (right - left) * width + 8, (bottom - top) * height + 8);
+  }
+
+  previewBox() {
+    const { videoWidth, videoHeight, clientWidth, clientHeight } = this.video;
+    const scale = Math.max(clientWidth / videoWidth, clientHeight / videoHeight);
+    return this.target.box.map((value, index) => 0.5 + (value - 0.5) * scale *
+      (index % 2 ? videoHeight / clientHeight : videoWidth / clientWidth));
   }
 
   /** 目标区域采样：按归一化 bbox 外扩 6% 邻域统计亮度/高光/清晰度 + 高光质心。 */
@@ -276,7 +381,7 @@ export class GuidanceCamera {
     try {
       const w = this.work.width;
       const h = this.work.height;
-      const pad = 0.06;
+      const pad = 0.009;
       const x0 = Math.max(0, bbox[0] - pad);
       const y0 = Math.max(0, bbox[1] - pad);
       const x1 = Math.min(1, bbox[2] + pad);
@@ -348,17 +453,23 @@ export class GuidanceCamera {
 
   async uploadFrame() {
     if (!this.firstFrameReady) return; // 首帧未到，不上传空白帧
+    const epoch = this.epoch;
+    const snapshot = this.prevGray;
+    const time = performance.now();
+    if (!snapshot || this.item_hint === "screen_on") return;
     this.scanInFlight = true;
+    let timer;
     try {
       const shot = await this.frameBlob(900, 0.7);
-      if (!shot || !shot.blob) return;
+      if (!shot || !shot.blob || epoch !== this.epoch) return;
       this.lastUploadDims = { width: shot.width, height: shot.height };
       const form = new FormData();
       form.append("mode", this.mode);
       form.append("session", this.session);
       form.append("file", shot.blob, "frame.jpg");
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 9000);
+      this.request = controller;
+      timer = setTimeout(() => controller.abort(), 9000);
       const response = await fetch("/api/scan/frame", {
         method: "POST", body: form, signal: controller.signal,
         credentials: "same-origin",
@@ -367,14 +478,25 @@ export class GuidanceCamera {
       clearTimeout(timer);
       if (!response.ok) return;
       const data = await response.json();
-      if (!data || data.busy) return;
-      this.lastScanResult = { ...data, at: performance.now() };
-
+      if (!data || data.busy || epoch !== this.epoch || performance.now() - time > 4200) return;
+      const { width, height } = this.work;
+      const candidates = [data.facts?.best, ...(data.candidates || [])].filter(candidate =>
+        candidate?.bbox?.length === 4 && candidate.bbox.every(Number.isFinite) &&
+        candidate.ocr_score >= 0.6 && candidate.sn && /\d/.test(candidate.sn) &&
+        candidate.heuristic >= 0.5 && new Set(candidate.sn).size >= 4);
+      const preferred = candidates.find(candidate => candidate.sn === this.target?.best.sn) || candidates[0];
+      const box = preferred && followText(snapshot, this.prevGray, width, height, preferred.bbox, true);
+      this.lastScanResult = { ...data, at: time };
+      this.target = box ? { best: preferred, box, time } : null;
+      this.misses = box ? 0 : this.misses + 1;
+      if (box) this.measureTarget();
       this.onScan(data);
       this.emit();
     } catch {
       /* 单帧失败静默：引导不能因为一次网络抖动就中断 */
     } finally {
+      clearTimeout(timer);
+      this.request = null;
       this.scanInFlight = false;
     }
   }
@@ -387,88 +509,55 @@ export class GuidanceCamera {
     const scan = this.lastScanResult;
     const fresh = scan && performance.now() - scan.at < 5000;
     const facts = fresh ? scan.facts || {} : null;
-    const best = facts?.best;
     const hint = (code, title, sub, ready = false) => ({
-      code, title, sub, ready, icon: "scan", level: ready ? "ok" : "warn",
+      code, title, sub, ready, icon: ready ? "check" : "scan", level: ready ? "ok" : "warn",
     });
-    if (m.brightness < 46) return hint("dark", "移到亮一点的位置", "让光从侧面照过来，避开手机投影");
+    const best = this.target?.best;
+    const region = best ? m : this.center;
+    const local = region?.roi_valid;
+    const light = local ? region.roi_brightness_mean : m.brightness;
+    const sharp = local ? region.roi_sharpness : m.sharpness;
+    const glare = local ? region.roi_glare_ratio : m.glare;
+    if (m.motion > 21) return hint("moving", "先停稳手机", "双肘贴住身体，等画面稳定后再对焦");
+    if (light < 48) return hint("dark", "把阴影移出画面", "从侧面补光，别让手机挡住光源");
+    if (this.item_hint === "screen_on") return hint("attr", "保留屏幕四角", "倾斜手机避开倒影，检查亮屏内容");
     if (this.mode === "coframe") {
-      if (facts?.coframe_candidates?.present) {
-        return hint("overview", "已找到两处标识", "检查包装与机身都在画面内，再按快门", true);
+      if (!best || !facts?.coframe_candidates?.present) return hint("overview", "包装和机身并排放", "两处标签朝向镜头，后退到两件都能拍全");
+      return hint("both", "检测到两处候选", "确认包装与机身都完整，再按快门", true);
+    }
+    if (light > 236 && sharp < 100) return hint("exposure", "亮部快看不清了", "关掉补光，稍微斜拍，观察笔画是否恢复");
+    if (glare > 0.075 && (glare > m.glare * 1.4 || sharp < 65)) {
+      const side = local && best && region.roi_glare_cx < (this.target.box[0] + this.target.box[2]) / 2 ? "左" : "右";
+      return hint("glare", best ? "检查号码" + side + "侧的亮斑" : "画面有亮斑", "保持距离，向侧面挪动，直到亮斑离开文字");
+    }
+    if (best) {
+      const [left, top, right, bottom] = this.previewBox();
+      const span = right - left;
+      if (span > 0.86 || bottom - top > 0.84) return hint("near", "退后一点，留出首尾", "保持整行可见，停稳等相机重新对焦");
+      const dx = left + right - 1;
+      const dy = top + bottom - 1;
+      if (left < 0.02 || right > 0.98 || top < 0.03 || bottom > 0.97 || Math.max(Math.abs(dx), Math.abs(dy)) > 0.54) {
+        const direction = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "右" : "左") : (dy > 0 ? "下" : "上");
+        return hint("center", "手机向" + direction + "平移", "移动手机，让号码回到画面中央");
       }
-      return hint("overview", "把包装放在机身旁边", "两处标签朝上，退到两件物品都能拍全");
+      if (facts?.angle === "vertical" || facts?.angle === "rotated") return hint("rotate", "转正文字", "旋转手机，让号码横向排列");
+      if (sharp < 44 || m.focusDrop) return hint("blur", "文字变糊了，先别靠近", "慢慢退开一点，看到笔画分开就停");
+      if (span < 0.27 && best.char_h < 0.03) return hint("far", "号码占画面太小", "缓慢移近，一旦变糊就退回上个位置");
+      if (best.ocr_score < 0.8) return hint("candidate", "字符还不确定", "让镜头正对标签，避开旁边的条码");
+      return hint("ready", "保持这个距离", "核对框内是序列号，停稳后拍摄", true);
     }
-    if (this.item_hint && !["package_sn", "body_sn"].includes(this.item_hint)) {
-      return hint("attr", "拍全当前要求的材料", "避开屏幕倒影，保留设备边缘和显示内容");
-    }
-    if (!best) {
-      if (m.glare > 0.09) return hint("bright_area", "试着从侧面拍", "观察亮斑是否移开文字，保留整行号码");
-      return this.item_hint === "body_sn"
-        ? hint("aim_plate", "找到机身上的 SN 或 S/N", "让文字横向居中，移近到能看清每个字符")
-        : hint("move_sn", "找到包装标签上的 SN 或 S/N", "只拍序列号这一行，避开条码和其他编号");
-    }
-    const roiOk = !!m.roi_valid;
-    if (roiOk && m.roi_glare_ratio > 0.075 && this._glare_overlaps_target(m, best)) {
-      return { code: "glare", level: "warn", title: "目标区反光较强", sub: "轻微改变拍摄角度或避开光源", icon: "glare", ready: false };
-    }
-    if (roiOk && m.roi_brightness_mean < 46) {
-      return { code: "dark", level: "warn", title: "目标区域偏暗", sub: "开补光或靠近光源", icon: "sun", ready: false };
-    }
-    if (facts.issues && facts.issues.includes("too_small")) {
-      return { code: "far", level: "warn", title: "字太小了", sub: "向标签靠近，让序列号占画面一半宽，保留两端", icon: "scan", ready: false };
-    }
-    if (facts.issues?.includes("off_center")) {
-      const [left, top, right, bottom] = best.bbox;
-      const horizontal = left + right - 1;
-      const vertical = top + bottom - 1;
-      const direction = Math.abs(horizontal) > Math.abs(vertical)
-        ? (horizontal > 0 ? "右" : "左") : (vertical > 0 ? "下" : "上");
-      return hint("center", `手机向${direction}平移一点`, "把整行号码放到画面中间，留出两端空白");
-    }
-    if (facts.angle === "vertical" || facts.angle === "rotated") {
-      return { code: "rotate", level: "warn", title: "SN 是竖排的", sub: "把手机转成与文字同一方向", icon: "rotate", sn: best.sn, ready: false };
-    }
-
-    // ---------- 可拍摄（armed）收敛：仅候选满足条件才 ready ----------
-    if (this._armed_ready(m, facts, best)) {
-      return { code: "ready", level: "ok", title: "已找到疑似序列号", sub: "保持稳定拍摄，拍后请核对号码", icon: "check", ready: true, sn: best.sn };
-    }
-    if (this.mode === "coframe" && !(facts.coframe_candidates && facts.coframe_candidates.present)) {
-      return { code: "wait_other", level: "warn", title: "等待另一处 SN", sub: "后退让包装与机身同时入镜", icon: "scan", sn: best.sn, ready: false };
-    }
-    return { code: "candidate", level: "warn", title: "号码还不够清楚", sub: "停稳手机，稍微靠近后再拍", icon: "scan", sn: best.sn, ready: false };
-  }
-
-  /** 目标区高光是否与目标重叠：ROI 采样已限定在目标邻域，质心明显偏离目标中心视为外部强光。 */
-  _glare_overlaps_target(m, best) {
-    const bbox = best.bbox || [0.3, 0.4, 0.7, 0.6];
-    const cx = (bbox[0] + bbox[2]) / 2;
-    const cy = (bbox[1] + bbox[3]) / 2;
-    const dist = Math.hypot((m.roi_glare_cx || cx) - cx, (m.roi_glare_cy || cy) - cy);
-    return dist < 0.35;
-  }
-
-  /** armed 收敛条件：候选存在 + 覆盖率/得分达标 + 无阻塞问题 + 方向非竖排 + 目标区质量合格。 */
-  _armed_ready(m, facts, best) {
-    if (!best) return false;
-    const coverage = Number(best.coverage ?? best.char_h ?? 0);
-    const score = Number(best.score ?? best.ocr_score ?? 0);
-    if (coverage && coverage < 0.026) return false;
-    if (score < 0.8) return false;
-    if (facts.issues && (facts.issues.includes("too_small") || facts.issues.includes("off_center"))) return false;
-    if (facts.angle === "vertical" || facts.angle === "rotated") return false;
-    if (m.roi_valid) {
-      if (m.roi_brightness_mean < 46) return false;
-      if (m.roi_glare_ratio > 0.09) return false;
-    }
-    if (this.mode === "coframe" && !(facts.coframe_candidates && facts.coframe_candidates.present)) return false;
-    return true;
+    if (sharp < 35 && this.mode === "single") return hint("focus", "中央细节不足", "让文字居中，若贴得太近请退后再对焦");
+    if (this.misses >= 2) return hint("search", "试试转正标签或换侧光", "避开相邻条码，也可先拍后对照原图录入");
+    return this.item_hint === "body_sn"
+      ? hint("aim_plate", "对准机身上的 SN 一行", "保持镜头平行，避开手和手机的影子")
+      : hint("move_sn", "让包装上的 SN 横向居中", "保留号码两端，避免带入相邻条码");
   }
 
   emit() {
     const raw = this.resolveHint();
     const hint = this.stabilizeHint(raw);
-    const key = `${hint.code}|${hint.sn || ""}`;
+    this.drawTarget(hint.ready);
+    const key = hint.title;
     const payload = { hint, metrics: this.metrics, scan: this.lastScanResult, diagnostics: this.diagnostics() };
     if (key !== this.lastHintKey) {
       this.lastHintKey = key;
@@ -480,14 +569,14 @@ export class GuidanceCamera {
 
   /** 多帧稳定器：主提示需连续 >= min_support_frames 帧一致才切换，防单帧抖动/快门闪烁。 */
   stabilizeHint(raw) {
-    const key = `${raw.code}|${raw.sn || ""}`;
-    if (!this.stable_hint || raw.code === "starting") {
+    const key = raw.title;
+    if (!this.stable_hint || raw.code === "starting" || (this.stable_hint.ready && !raw.ready)) {
       this.stable_hint = raw;
       this.pending_key = key;
       this.pending_count = 0;
       return raw;
     }
-    if (key === `${this.stable_hint.code}|${this.stable_hint.sn || ""}`) {
+    if (key === this.stable_hint.title) {
       this.pending_key = key;
       this.pending_count = 0;
       return this.stable_hint;
@@ -519,6 +608,7 @@ export class GuidanceCamera {
   }
 
   stop() {
+    this.resetTracking();
     this.running = false;
     this.firstFrameReady = false;
     if (this.stream) {
